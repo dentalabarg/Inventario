@@ -1,6 +1,6 @@
 # Guía rápida · Inventario 2026
 
-**Abrir la app:** https://dentalabarg.github.io/inventario/
+**Abrir la app:** https://dentalabarg.github.io/Inventario/
 Conviene agregarla a la pantalla de inicio: en Android, menú ⋮ → *Agregar a la pantalla principal*; en iPhone, botón Compartir → *Agregar a inicio*.
 
 ## 1. La primera vez

@@ -3,7 +3,7 @@
 App web para celulares (PWA) con la que cada equipo carga el inventario físico de un sector.
 Al finalizar, la app crea una planilla de Google en el Drive, en la carpeta del depósito que corresponde.
 
-- **App:** https://dentalabarg.github.io/inventario/
+- **App:** https://dentalabarg.github.io/Inventario/
 - **Datos de entrada:** archivo "Datos" en *Gestion > Inventario > Diciembre 2026* (lo completa la empresa; la app solo lo lee).
 - **Archivos que genera:** una planilla por sesión en *Depósito 1* (Local 2085 y Local 2087) o *Depósito Central* (Dep Central y Subsuelo Dep Central).
 - La consolidación de las planillas la hace la empresa a mano. La app no consolida.
@@ -19,7 +19,7 @@ Celular (app en GitHub Pages)  ──►  Apps Script (con clave)  ──►  Dr
 
 - El código del repositorio no tiene datos sensibles: artículos, nombres y archivos pasan por el Apps Script, que pide la **clave del inventario**.
 - La clave se guarda en el Apps Script (Propiedades de la secuencia de comandos → `CLAVE`), nunca en este repositorio.
-- Cada celular pide la clave una sola vez. También se puede configurar con un link: `https://dentalabarg.github.io/inventario/#clave=LA_CLAVE` (la app la guarda y la borra de la barra de direcciones).
+- Cada celular pide la clave una sola vez. También se puede configurar con un link: `https://dentalabarg.github.io/Inventario/#clave=LA_CLAVE` (la app la guarda y la borra de la barra de direcciones).
 - Hay **un solo archivo por sesión**: el respaldo parcial y la versión final escriben sobre el mismo archivo (se busca por el ID de sesión). Reabrir un sector y volver a finalizar actualiza ese mismo archivo.
 - Si al finalizar no hay conexión, la sesión queda "Pendiente de guardar en Drive" y se reintenta sola al volver la conexión (o con el botón "Reintentar").
 - Como copia de emergencia, cada sesión se puede descargar como Excel en el celular.
@@ -56,7 +56,7 @@ En este repositorio, editar [`config.json`](config.json) y pegar la URL en `api_
 ### 3. Publicar en GitHub Pages
 
 Repositorio → **Settings** → **Pages** → Source: *Deploy from a branch* → Branch: `main` / `(root)` → **Save**.
-A los pocos minutos queda en https://dentalabarg.github.io/inventario/.
+A los pocos minutos queda en https://dentalabarg.github.io/Inventario/.
 
 ## Mantenimiento
 
