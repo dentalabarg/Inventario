@@ -23,6 +23,8 @@ Celular (app en GitHub Pages)  ──►  Apps Script (con clave)  ──►  Dr
 - Hay **un solo archivo por sesión**: el respaldo parcial y la versión final escriben sobre el mismo archivo (se busca por el ID de sesión). Reabrir un sector y volver a finalizar actualiza ese mismo archivo.
 - Si al finalizar no hay conexión, la sesión queda "Pendiente de guardar en Drive" y se reintenta sola al volver la conexión (o con el botón "Reintentar").
 - Como copia de emergencia, cada sesión se puede descargar como Excel en el celular.
+- Desde el menú ☰ se puede **volver a la pantalla principal** sin finalizar: el sector queda "En curso" y se retoma con *Continuar*.
+- Si un Android abre la página en modo "versión para computadoras" (o con zoom reducido), la app se escala sola para ocupar toda la pantalla.
 
 ## Puesta en marcha (una sola vez)
 
@@ -74,7 +76,7 @@ A los pocos minutos queda en https://dentalabarg.github.io/Inventario/.
 
 | Hoja | Contenido |
 |---|---|
-| Articulos | Columna A: SKU · Columna B: Nombre (la primera fila puede ser el encabezado) |
+| Articulos | Encabezados en la fila 1: **SKU**, **Nombre** y, opcional, **Marca** (en cualquier orden). Sin encabezados: A = SKU, B = Nombre, C = Marca |
 | Nombres | Columna A: personas que inventarían |
 | Encargados | Columna A: encargados de sector (si está vacía se usa "Nombres") |
 | Vencimientos | Columna A: opciones del campo Vencimiento. Las filas que empiezan con "(" son aclaraciones y no se muestran |

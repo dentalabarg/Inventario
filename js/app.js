@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.0.0', api_url: '', PULSACION_LARGA_MS: 1000, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 8 };
+  var CFG = { version: '1.1.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var CATALOGO = {};           // SKU normalizado -> {sku, nombre}
@@ -211,12 +211,12 @@
   function prepararCatalogo() {
     CATALOGO = {}; INDICE = [];
     (DATOS.articulos || []).forEach(function (a) {
-      var sku = String(a[0] || '').trim(), nombre = String(a[1] || '').trim();
+      var sku = String(a[0] || '').trim(), nombre = String(a[1] || '').trim(), marca = String(a[2] || '').trim();
       if (!sku || !nombre) return;
       var k = normSku(sku);
       if (CATALOGO[k]) return;
-      CATALOGO[k] = { sku: k, nombre: nombre };
-      INDICE.push({ k: k, t: normTexto(nombre) + ' ' + k.toLowerCase(), nombre: nombre });
+      CATALOGO[k] = { sku: k, nombre: nombre, marca: marca };
+      INDICE.push({ k: k, t: normTexto(nombre + ' ' + marca) + ' ' + k.toLowerCase(), nombre: nombre, marca: marca });
     });
   }
 
@@ -358,7 +358,8 @@
 
   function finalizadasDe(persona, ubicacion) {
     return DB.todos('sesiones').then(function (ss) {
-      return ss.filter(function (s) { return s.estado === 'finalizada' && s.persona === persona && s.ubicacion === ubicacion; })
+      // sectores que esa persona ya finalizó o tiene en curso en este teléfono
+      return ss.filter(function (s) { return (s.estado === 'finalizada' || s.estado === 'abierta') && s.persona === persona && s.ubicacion === ubicacion; })
         .map(function (s) { return s.sector; });
     });
   }
@@ -456,19 +457,25 @@
 
   function renderFinalizados() {
     return DB.todos('sesiones').then(function (ss) {
+      var curso = ss.filter(function (s) { return s.estado === 'abierta'; })
+        .sort(function (a, b) { return String(b.id).localeCompare(String(a.id)); });
       var fin = ss.filter(function (s) { return s.estado === 'finalizada'; })
         .sort(function (a, b) { return (b.cierreTs || 0) - (a.cierreTs || 0); });
+      var total = curso.length + fin.length;
       var ul = $('lista-finalizados');
-      $('finalizados').hidden = !fin.length;
+      $('finalizados').hidden = !total;
       var link = $('link-finalizados');
-      link.hidden = !fin.length;
-      link.textContent = 'Sectores finalizados en este teléfono (' + fin.length + ')';
+      link.hidden = !total;
+      link.textContent = 'Sectores en este teléfono (' + total + ')' + (curso.length ? ' · ' + curso.length + ' en curso' : '');
       ul.innerHTML = '';
-      fin.forEach(function (s) {
+      curso.concat(fin).forEach(function (s) {
         var li = document.createElement('li');
         li.className = 'fin-item';
+        var enCurso = s.estado === 'abierta';
         var estado;
-        if (s.drive && s.drive.estado === 'ok') {
+        if (enCurso) {
+          estado = '<span class="fin-estado curso">' + ICONOS.svg('lapiz') + 'En curso</span>';
+        } else if (s.drive && s.drive.estado === 'ok') {
           estado = '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + (s.drive.url ? '<a href="' + esc(s.drive.url) + '" target="_blank" rel="noopener">Guardado en Drive</a>' : 'Guardado en Drive') + '</span>';
         } else {
           estado = '<span class="fin-estado pend">' + ICONOS.svg('alerta') + 'Pendiente de guardar en Drive</span>';
@@ -476,18 +483,38 @@
         li.innerHTML =
           '<div class="fin-titulo">' + esc(s.sector) + ' · ' + esc(s.ubicacion) + '</div>' +
           '<div class="fin-dato">' + esc(s.persona) + ' · Encargado: ' + esc(s.encargado) + '</div>' +
-          '<div class="fin-dato">' + (s.lineas || 0) + ' líneas · ' + esc(s.cierre) + '</div>' + estado +
+          '<div class="fin-dato">' + (s.lineas || 0) + ' líneas · ' + (enCurso ? 'Inicio: ' + esc(s.inicio) : esc(s.cierre)) + '</div>' + estado +
           '<div class="fin-botones"></div>';
         var bot = li.querySelector('.fin-botones');
-        if (!(s.drive && s.drive.estado === 'ok')) {
+        if (enCurso) {
+          bot.appendChild(botonChico('Continuar', 'lapiz', 'btn-marino', function () { continuarSesion(s.id); }));
+        } else if (!(s.drive && s.drive.estado === 'ok')) {
           bot.appendChild(botonChico('Reintentar', 'nubeSubir', 'btn-marino', function () { subirFinal(s.id, true); }));
         }
         bot.appendChild(botonChico('Descargar Excel', 'descargar', 'btn-fantasma', function () { descargarExcel(s.id); }));
-        bot.appendChild(botonChico('Reabrir', 'reabrir', 'btn-fantasma', function () { reabrir(s.id); }));
+        if (!enCurso) bot.appendChild(botonChico('Reabrir', 'reabrir', 'btn-fantasma', function () { reabrir(s.id); }));
         ul.appendChild(li);
       });
     });
   }
+
+  function continuarSesion(id) {
+    DB.get('sesiones', id).then(function (s) {
+      if (!s || s.estado !== 'abierta') return;
+      return DB.put('meta', s.id, 'sesionAbierta').then(function () { abrirSesion(s); });
+    });
+  }
+
+  function volverInicio() {
+    if (!SESION) return;
+    SESION.lineas = REGISTROS.length;
+    DB.put('sesiones', SESION).then(function () { return DB.del('meta', 'sesionAbierta'); }).then(function () {
+      return irPantalla1();
+    }).then(function () {
+      toast('El sector quedó en curso. Se puede continuar desde "Sectores en este teléfono".', null, 3200);
+    });
+  }
+
   function botonChico(texto, icono, clase, fn) {
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'btn btn-chico ' + clase;
@@ -530,67 +557,75 @@
     aviso('Sector ' + SESION.sector + ' · ' + SESION.ubicacion, SESION.sectorDesc || 'Sin descripción.');
   });
 
-  /* ---- SKU y nombre (bidireccional) ---- */
+  /* ---- SKU y nombre (bidireccional), con listas de sugerencias ---- */
   var fSku = $('f-sku'), fNombre = $('f-nombre'), fCant = $('f-cant'), fVenc = $('f-venc'), fObs = $('f-obs');
 
-  fSku.addEventListener('input', function () {
-    form.skuAuto = false;
-    var k = normSku(fSku.value);
-    if (k && CATALOGO[k]) {
-      form.sel = k;
-      fNombre.value = CATALOGO[k].nombre;
-      form.nombreAuto = true;
-      cerrarSugerencias();
-    } else if (form.sel) {
-      form.sel = null;
-      if (form.nombreAuto) { fNombre.value = ''; form.nombreAuto = false; }
-    }
-    quitarError(fSku);
-  });
-  fSku.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      if (form.sel) { if (fCant.readOnly) fVenc.focus(); else fCant.focus(); }
-      else if (fSku.value.trim()) { mostrarError('No hay ningún artículo con ese SKU. Buscarlo por nombre.', fNombre); }
-      else fNombre.focus();
-    }
-  });
-  fSku.addEventListener('blur', function () { fSku.value = normSku(fSku.value); });
+  /* Cada lista recuerda qué se buscó y cuántos resultados se muestran ("Cargar más" suma otra tanda) */
+  var LISTAS = {
+    nombre: { ul: $('sugerencias'), input: fNombre, limite: 0, activa: -1, buscar: buscarNombre },
+    sku: { ul: $('sugerencias-sku'), input: fSku, limite: 0, activa: -1, buscar: buscarSku }
+  };
 
-  var sugActiva = -1;
-  function buscar(texto) {
+  function buscarNombre(texto, limite) {
     var toks = normTexto(texto).split(' ').filter(Boolean);
-    if (!toks.length) return [];
     var res = [];
-    for (var i = 0; i < INDICE.length && res.length < CFG.MAX_SUGERENCIAS; i++) {
+    if (!toks.length) return { res: res, mas: false };
+    for (var i = 0; i < INDICE.length && res.length <= limite; i++) {
       var t = INDICE[i].t, ok = true;
       for (var j = 0; j < toks.length; j++) { if (t.indexOf(toks[j]) < 0) { ok = false; break; } }
       if (ok) res.push(INDICE[i]);
     }
-    return res;
+    return { res: res.slice(0, limite), mas: res.length > limite };
   }
-  function mostrarSugerencias() {
-    var ul = $('sugerencias');
-    var v = fNombre.value;
-    if (normTexto(v).length < 2) { cerrarSugerencias(); return; }
-    var res = buscar(v);
-    sugActiva = -1;
-    if (!res.length) {
-      ul.innerHTML = '<li class="opcion-vacia">Sin coincidencias en el catálogo</li>';
-    } else {
-      ul.innerHTML = res.map(function (r, i) {
-        return '<li class="opcion" role="option" id="sug-' + i + '" data-sku="' + esc(r.k) + '" aria-selected="false">' +
-          '<span class="opcion-nombre">' + esc(r.nombre) + '</span><span class="opcion-sku">' + esc(r.k) + '</span></li>';
-      }).join('');
+  function buscarSku(texto, limite) {
+    var q = normSku(texto).toLowerCase();
+    var inicio = [], contiene = [];
+    if (!q) return { res: [], mas: false };
+    for (var i = 0; i < INDICE.length; i++) {
+      var k = INDICE[i].k.toLowerCase();
+      var p = k.indexOf(q);
+      if (p === 0) { if (inicio.length <= limite) inicio.push(INDICE[i]); }
+      else if (p > 0 && contiene.length <= limite) contiene.push(INDICE[i]);
+      if (inicio.length > limite) break;
     }
-    ul.hidden = false;
-    fNombre.setAttribute('aria-expanded', 'true');
+    var todo = inicio.concat(contiene);
+    return { res: todo.slice(0, limite), mas: todo.length > limite };
   }
-  function cerrarSugerencias() {
-    $('sugerencias').hidden = true;
-    fNombre.setAttribute('aria-expanded', 'false');
-    fNombre.removeAttribute('aria-activedescendant');
+
+  function mostrarLista(nombre, conservarLimite) {
+    var L = LISTAS[nombre];
+    var v = L.input.value;
+    var minimo = nombre === 'sku' ? 2 : 2;
+    if ((nombre === 'sku' ? normSku(v) : normTexto(v)).length < minimo) { cerrarLista(nombre); return; }
+    if (!conservarLimite) L.limite = CFG.MAX_SUGERENCIAS;
+    var scroll = L.ul.scrollTop;
+    var r = L.buscar(v, L.limite);
+    L.activa = -1;
+    if (!r.res.length) {
+      L.ul.innerHTML = '<li class="opcion-vacia">Sin coincidencias en el catálogo</li>';
+    } else {
+      L.ul.innerHTML = r.res.map(function (a, i) {
+        return '<li class="opcion" role="option" id="sug-' + nombre + '-' + i + '" data-sku="' + esc(a.k) + '" aria-selected="false">' +
+          '<span class="opcion-nombre">' + esc(a.nombre) + '</span>' +
+          '<span class="opcion-linea"><span class="opcion-sku">' + esc(a.k) + '</span>' +
+          (a.marca ? '<span class="opcion-marca">' + esc(a.marca) + '</span>' : '') + '</span></li>';
+      }).join('') +
+      (r.mas
+        ? '<li class="opcion-mas"><button type="button" class="btn btn-fantasma btn-chico btn-full" data-mas="1">Cargar más resultados</button></li>'
+        : (r.res.length > 6 ? '<li class="opcion-total">' + r.res.length + ' resultados</li>' : ''));
+    }
+    L.ul.hidden = false;
+    if (conservarLimite) L.ul.scrollTop = scroll;
+    L.input.setAttribute('aria-expanded', 'true');
   }
+  function cerrarLista(nombre) {
+    var L = LISTAS[nombre];
+    L.ul.hidden = true;
+    L.input.setAttribute('aria-expanded', 'false');
+    L.input.removeAttribute('aria-activedescendant');
+  }
+  function cerrarSugerencias() { cerrarLista('nombre'); cerrarLista('sku'); }
+
   function elegirArticulo(k) {
     var a = CATALOGO[k];
     if (!a) return;
@@ -601,6 +636,61 @@
     quitarError(fSku); quitarError(fNombre);
     if (fCant.readOnly) fVenc.focus(); else fCant.focus();
   }
+
+  Object.keys(LISTAS).forEach(function (nombre) {
+    var L = LISTAS[nombre];
+    // pointerdown + preventDefault: se elige antes de que el campo pierda el foco
+    L.ul.addEventListener('pointerdown', function (e) { if (!e.target.closest('.opcion-mas')) e.preventDefault(); });
+    L.ul.addEventListener('click', function (e) {
+      if (e.target.closest('[data-mas]')) {
+        L.limite += CFG.MAX_SUGERENCIAS;
+        mostrarLista(nombre, true);
+        L.input.focus({ preventScroll: true });
+        return;
+      }
+      var li = e.target.closest('.opcion');
+      if (li) elegirArticulo(li.getAttribute('data-sku'));
+    });
+    L.input.addEventListener('keydown', function (e) {
+      var items = L.ul.querySelectorAll('.opcion');
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !L.ul.hidden && items.length) {
+        e.preventDefault();
+        L.activa = (L.activa + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items.forEach(function (it, i) { it.setAttribute('aria-selected', i === L.activa ? 'true' : 'false'); });
+        L.input.setAttribute('aria-activedescendant', items[L.activa].id);
+        items[L.activa].scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Escape') cerrarLista(nombre);
+    });
+  });
+
+  fSku.addEventListener('input', function () {
+    form.skuAuto = false;
+    var k = normSku(fSku.value);
+    if (k && CATALOGO[k]) {
+      form.sel = k;
+      fNombre.value = CATALOGO[k].nombre;
+      form.nombreAuto = true;
+      cerrarSugerencias();
+    } else {
+      if (form.sel) {
+        form.sel = null;
+        if (form.nombreAuto) { fNombre.value = ''; form.nombreAuto = false; }
+      }
+      mostrarLista('sku');
+    }
+    quitarError(fSku);
+  });
+  fSku.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    var L = LISTAS.sku, items = L.ul.querySelectorAll('.opcion');
+    if (form.sel) { if (fCant.readOnly) fVenc.focus(); else fCant.focus(); }
+    else if (!L.ul.hidden && items.length) elegirArticulo(items[Math.max(L.activa, 0)].getAttribute('data-sku'));
+    else if (fSku.value.trim()) mostrarError('No hay ningún artículo con ese SKU. Buscarlo por nombre.', fNombre);
+    else fNombre.focus();
+  });
+  fSku.addEventListener('blur', function () { fSku.value = normSku(fSku.value); });
+
   fNombre.addEventListener('input', function () {
     form.nombreAuto = false;
     if (form.sel && fNombre.value !== CATALOGO[form.sel].nombre) {
@@ -608,30 +698,15 @@
       if (form.skuAuto) { fSku.value = ''; form.skuAuto = false; }
     }
     quitarError(fNombre);
-    mostrarSugerencias();
+    mostrarLista('nombre');
   });
-  fNombre.addEventListener('focus', function () { if (!form.sel && fNombre.value) mostrarSugerencias(); });
+  fNombre.addEventListener('focus', function () { if (!form.sel && fNombre.value && LISTAS.nombre.ul.hidden) mostrarLista('nombre'); });
   fNombre.addEventListener('keydown', function (e) {
-    var ul = $('sugerencias');
-    var items = ul.querySelectorAll('.opcion');
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      if (ul.hidden || !items.length) return;
-      e.preventDefault();
-      sugActiva = (sugActiva + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-      items.forEach(function (it, i) { it.setAttribute('aria-selected', i === sugActiva ? 'true' : 'false'); });
-      fNombre.setAttribute('aria-activedescendant', 'sug-' + sugActiva);
-      items[sugActiva].scrollIntoView({ block: 'nearest' });
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      if (!ul.hidden && items.length) elegirArticulo(items[Math.max(sugActiva, 0)].getAttribute('data-sku'));
-      else if (form.sel) fCant.focus();
-    } else if (e.key === 'Escape') cerrarSugerencias();
-  });
-  // pointerdown + preventDefault: la sugerencia se elige antes de que el campo pierda el foco
-  $('sugerencias').addEventListener('pointerdown', function (e) { e.preventDefault(); });
-  $('sugerencias').addEventListener('click', function (e) {
-    var li = e.target.closest('.opcion');
-    if (li) elegirArticulo(li.getAttribute('data-sku'));
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    var L = LISTAS.nombre, items = L.ul.querySelectorAll('.opcion');
+    if (!L.ul.hidden && items.length) elegirArticulo(items[Math.max(L.activa, 0)].getAttribute('data-sku'));
+    else if (form.sel) fCant.focus();
   });
 
   /* ---- Cantidad ---- */
@@ -694,7 +769,8 @@
   document.addEventListener('pointerdown', function (e) {
     if (!e.target.closest) return;
     if (!e.target.closest('.campo-combo')) cerrarOpcionesVenc();
-    if (!e.target.closest('.campo-sugerencias')) cerrarSugerencias();
+    if (!e.target.closest('.campo-sugerencias')) cerrarLista('nombre');
+    if (!e.target.closest('.fila-sku')) cerrarLista('sku');
   });
 
   /* ---- Observaciones ---- */
@@ -1122,6 +1198,7 @@
   });
   $('btn-menu-p2').addEventListener('click', function () {
     abrirMenu([
+      { texto: 'Volver a la pantalla principal', icono: 'casa', fn: volverInicio },
       { texto: 'Finalizar inventario del sector', icono: 'bandera', fn: finalizar },
       { texto: 'Guardar respaldo en el Drive', icono: 'nubeSubir', fn: respaldoDrive },
       { texto: 'Descargar respaldo en Excel', icono: 'descargar', fn: function () { descargarExcel(SESION.id); } },

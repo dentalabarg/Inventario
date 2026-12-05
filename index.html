@@ -23,6 +23,18 @@
   var m = document.getElementById('meta-theme');
   if (m) m.content = oscuro ? '#0E141C' : '#F4F6F9';
 })();
+/* Algunos Android abren la página como "versión para computadoras" (o con zoom reducido) y todo se ve diminuto.
+   Si el ancho de la página es mucho mayor que el de la pantalla del celular, se escala para ocuparla completa. */
+function ajustarEscala() {
+  var d = document.documentElement, sw = screen.width, iw = window.innerWidth;
+  var tactil = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+  var z = (tactil && sw && sw <= 600 && iw > sw * 1.35) ? Math.round(iw / sw * 100) / 100 : 1;
+  d.style.zoom = z === 1 ? '' : z;
+  d.style.setProperty('--alto', z === 1 ? '100dvh' : Math.round(window.innerHeight / z) + 'px');
+  d.dataset.escala = z;
+}
+ajustarEscala();
+window.addEventListener('resize', ajustarEscala);
 </script>
 <link rel="stylesheet" href="css/app.css">
 </head>
@@ -79,7 +91,7 @@
     </div>
   </section>
   <section id="finalizados" class="finalizados" hidden>
-    <h2 class="subtitulo">Sectores finalizados en este teléfono</h2>
+    <h2 class="subtitulo">Sectores en este teléfono</h2>
     <ul id="lista-finalizados" class="lista-finalizados"></ul>
   </section>
 </main>
@@ -97,14 +109,16 @@
 
   <div class="p2-cuerpo">
     <form id="form-art" class="tarjeta form-art" autocomplete="off" novalidate>
-      <div class="form-cabecera">
-        <p id="aviso-edicion" class="aviso-edicion" hidden>Editando registro</p>
-        <button id="btn-limpiar" class="btn-icono btn-limpiar" type="button" aria-label="Limpiar todos los campos" data-icono="x"></button>
-      </div>
+      <p id="aviso-edicion" class="aviso-edicion" hidden>Editando registro</p>
 
-      <div class="campo">
-        <label for="f-sku">SKU</label>
-        <input id="f-sku" class="control mono mayus" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="next">
+      <div class="fila-sku">
+        <div class="campo campo-sku">
+          <label for="f-sku">SKU</label>
+          <input id="f-sku" class="control mono mayus" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="next"
+                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias-sku">
+        </div>
+        <button id="btn-limpiar" class="btn btn-limpiar" type="button" aria-label="Limpiar todos los campos" data-icono="escoba"><span>Limpiar</span></button>
+        <ul id="sugerencias-sku" class="desplegable" role="listbox" hidden></ul>
       </div>
 
       <div class="campo campo-sugerencias">

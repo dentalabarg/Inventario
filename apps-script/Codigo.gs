@@ -69,14 +69,23 @@ function columna_(hoja) {
 function leerDatos_() {
   var ss = SpreadsheetApp.openById(DATOS_ID);
 
+  // Articulos: columnas detectadas por el encabezado de la fila 1 (SKU, Nombre y, si existe, Marca).
+  // Sin encabezado reconocible: A = SKU, B = Nombre, C = Marca.
   var articulos = [];
   var ha = ss.getSheetByName('Articulos');
   if (ha && ha.getLastRow() > 0) {
-    ha.getRange(1, 1, ha.getLastRow(), 2).getDisplayValues().forEach(function (r, i) {
-      var sku = String(r[0]).trim(), nombre = String(r[1]).trim();
+    var nc = Math.max(3, ha.getLastColumn());
+    var valores = ha.getRange(1, 1, ha.getLastRow(), nc).getDisplayValues();
+    var cab = valores[0].map(function (v) { return String(v).trim().toLowerCase(); });
+    var cSku = cab.indexOf('sku'), cNom = cab.indexOf('nombre'), cMarca = cab.indexOf('marca');
+    var conEncabezado = cSku >= 0 && cNom >= 0;
+    if (!conEncabezado) { cSku = 0; cNom = 1; cMarca = 2; }
+    valores.forEach(function (r, i) {
+      if (i === 0 && conEncabezado) return;
+      var sku = String(r[cSku]).trim(), nombre = String(r[cNom]).trim();
       if (!sku || !nombre) return;
-      if (i === 0 && sku.toUpperCase() === 'SKU') return;   // encabezado
-      articulos.push([sku, nombre]);
+      var marca = cMarca >= 0 ? String(r[cMarca] || '').trim() : '';
+      articulos.push(marca ? [sku, nombre, marca] : [sku, nombre]);
     });
   }
 
@@ -185,7 +194,7 @@ function guardar_(p) {
 // Ejecutar esta función una vez para dar los permisos y comprobar que lee "Datos".
 function probar() {
   var d = leerDatos_();
-  Logger.log('Artículos: ' + d.articulos.length);
+  Logger.log('Artículos: ' + d.articulos.length + ' · con marca: ' + d.articulos.filter(function (a) { return a[2]; }).length);
   Logger.log('Nombres: ' + d.nombres.length + ' · Encargados: ' + d.encargados.length + ' · Vencimientos: ' + d.vencimientos.length);
   d.ubicaciones.forEach(function (u) {
     Logger.log(u.nombre + ' → ' + (u.deposito || 'SIN CARPETA ASIGNADA') + ' · ' + u.sectores.length + ' sectores');
