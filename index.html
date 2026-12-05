@@ -70,7 +70,7 @@ window.addEventListener('resize', ajustarEscala);
       <h1 class="titulo">Inventario 2026</h1>
       <div class="campo">
         <label for="sel-persona">Nombre</label>
-        <select id="sel-persona" class="control select"></select>
+        <button id="sel-persona" class="control select select-boton vacio" type="button" aria-haspopup="dialog">Seleccionar...</button>
       </div>
       <div class="campo">
         <label for="sel-ubicacion">Ubicación</label>
@@ -114,8 +114,11 @@ window.addEventListener('resize', ajustarEscala);
       <div class="fila-sku">
         <div class="campo campo-sku">
           <label for="f-sku">SKU</label>
-          <input id="f-sku" class="control mono mayus" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="next"
-                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias-sku">
+          <div class="input-wrap">
+            <input id="f-sku" class="control mono mayus" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="next" placeholder=" "
+                   role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias-sku">
+            <button class="limpiar-campo" type="button" data-campo="f-sku" aria-label="Borrar el SKU" data-icono="x"></button>
+          </div>
         </div>
         <button id="btn-limpiar" class="btn btn-limpiar" type="button" aria-label="Limpiar todos los campos" data-icono="escoba"><span>Limpiar</span></button>
         <ul id="sugerencias-sku" class="desplegable" role="listbox" hidden></ul>
@@ -123,14 +126,20 @@ window.addEventListener('resize', ajustarEscala);
 
       <div class="campo campo-sugerencias">
         <label for="f-nombre">Nombre del producto</label>
-        <input id="f-nombre" class="control" type="text" autocomplete="off" spellcheck="false" enterkeyhint="search"
-               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias">
+        <div class="input-wrap">
+          <input id="f-nombre" class="control" type="text" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder=" "
+                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias">
+          <button class="limpiar-campo" type="button" data-campo="f-nombre" aria-label="Borrar el nombre del producto" data-icono="x"></button>
+        </div>
         <ul id="sugerencias" class="desplegable" role="listbox" hidden></ul>
       </div>
 
       <div class="campo">
         <label for="f-cant">Cantidad</label>
-        <input id="f-cant" class="control mono" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next">
+        <div class="input-wrap">
+          <input id="f-cant" class="control mono" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next" placeholder=" ">
+          <button class="limpiar-campo" type="button" data-campo="f-cant" aria-label="Borrar la cantidad" data-icono="x"></button>
+        </div>
         <p id="cant-ayuda" class="ayuda" hidden>Número de serie: la cantidad queda fija en 1.</p>
       </div>
 

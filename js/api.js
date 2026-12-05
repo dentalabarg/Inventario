@@ -18,7 +18,7 @@ var API = (function () {
       if (!r.ok) throw error('http_' + r.status);
       return r.json().catch(function () { throw error('respuesta'); });
     }).then(function (j) {
-      if (!j || !j.ok) throw error((j && j.error) || 'desconocido', j && j.detalle);
+      if (!j || !j.ok) { var e = error((j && j.error) || 'desconocido', j && j.detalle); e.datos = j || {}; throw e; }
       return j;
     }, function (e) {
       if (e && e.codigo) throw e;
@@ -47,6 +47,10 @@ var API = (function () {
   return {
     ping: function (url, clave) { return llamar(url, { accion: 'ping', clave: clave }); },
     datos: function (url, clave) { return llamar(url, { accion: 'datos', clave: clave }); },
+    estado: function (url, clave) { return llamar(url, { accion: 'estado', clave: clave }); },
+    iniciar: function (url, clave, sesion, confirmar) { return llamar(url, { accion: 'iniciar', clave: clave, sesion: sesion, confirmar: !!confirmar }); },
+    reabrir: function (url, clave, id) { return llamar(url, { accion: 'reabrir', clave: clave, id: id }); },
+    eliminar: function (url, clave, id) { return llamar(url, { accion: 'eliminar', clave: clave, id: id }); },
     guardar: function (url, clave, sesion, registros, estado) {
       return llamar(url, { accion: 'guardar', clave: clave, sesion: sesion, registros: registros, estado: estado });
     },

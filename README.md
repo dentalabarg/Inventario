@@ -20,6 +20,10 @@ Celular (app en GitHub Pages)  ──►  Apps Script (con clave)  ──►  Dr
 - El código del repositorio no tiene datos sensibles: artículos, nombres y archivos pasan por el Apps Script, que pide la **clave del inventario**.
 - La clave se guarda en el Apps Script (Propiedades de la secuencia de comandos → `CLAVE`), nunca en este repositorio.
 - Cada celular pide la clave una sola vez. También se puede configurar con un link: `https://dentalabarg.github.io/Inventario/#clave=LA_CLAVE` (la app la guarda y la borra de la barra de direcciones).
+- **Control de sectores entre celulares:** el Apps Script lleva un registro de las sesiones (en las propiedades del script, con el prefijo `S_`). Al tocar *Continuar* se verifica el sector: si alguien lo está controlando, no se puede empezar otro control; si ya se finalizó, se avisa y se ofrece hacer el 2.° (3.°, ...) control, que queda indicado en la planilla. Por eso **empezar, reabrir o eliminar un sector necesita conexión**; cargar artículos no.
+- La planilla se crea en el Drive apenas se empieza el sector (estado PARCIAL) y se actualiza con cada respaldo y al finalizar.
+- Un sector en curso se puede **eliminar** desde la pantalla principal (X de su tarjeta): se borra lo cargado en el celular, su registro y su archivo del Drive (va a la papelera).
+- Se pueden elegir **varias personas** por sector y agregar o quitar personas durante el control (menú ☰).
 - Hay **un solo archivo por sesión**: el respaldo parcial y la versión final escriben sobre el mismo archivo (se busca por el ID de sesión). Reabrir un sector y volver a finalizar actualiza ese mismo archivo.
 - Si al finalizar no hay conexión, la sesión queda "Pendiente de guardar en Drive" y se reintenta sola al volver la conexión (o con el botón "Reintentar").
 - Como copia de emergencia, cada sesión se puede descargar como Excel en el celular.
@@ -68,6 +72,8 @@ A los pocos minutos queda en https://dentalabarg.github.io/Inventario/.
 
 **Cambiar el Apps Script:** después de editar el código, **Implementar** → **Gestionar implementaciones** → lápiz → Versión: *Nueva versión* → **Implementar**. La URL no cambia.
 
+**Borrar el registro después de las pruebas:** en el Apps Script, ejecutar la función `borrarRegistroDePruebas` (no borra archivos del Drive; esos se borran a mano). Conviene hacerlo antes del inventario real, junto con borrar los datos de la app en los celulares de prueba.
+
 **Cambiar la clave:** editar la propiedad `CLAVE` en el Apps Script. Los celulares van a pedir la clave nueva.
 
 **Publicar una versión nueva de la app:** subir el número en `VERSION` de `sw.js` y en `version` de `config.json`. Los celulares muestran "Hay una versión nueva de la app" con el botón *Actualizar*.
@@ -88,19 +94,20 @@ Hoja **Inventario**, con posiciones fijas para poder consolidar con un script:
 
 | Fila | A | B |
 |---|---|---|
-| 1 | Persona | valor |
+| 1 | Personas | nombres separados por coma |
 | 2 | Ubicación | valor |
 | 3 | Sector | código del sector |
-| 4 | Encargado | valor |
-| 5 | Fecha de inicio | DD-MM-AAAA HH:MM |
-| 6 | Fecha de cierre | DD-MM-AAAA HH:MM (vacía si es PARCIAL) |
-| 7 | ID de sesión | AAAAMMDD-HHMM-xxxxxx |
-| 8 | Estado | FINALIZADA o PARCIAL |
-| 9 | (vacía) | |
-| 10 | SKU · Nombre · Cantidad · Observaciones · Vencimiento/Nro. de Serie | |
-| 11+ | un registro por fila, en orden de carga | |
+| 4 | Control | 1° control, 2° control, ... |
+| 5 | Encargado | valor |
+| 6 | Fecha de inicio | DD-MM-AAAA HH:MM |
+| 7 | Fecha de cierre | DD-MM-AAAA HH:MM (vacía si es PARCIAL) |
+| 8 | ID de sesión | AAAAMMDD-HHMM-xxxxxx |
+| 9 | Estado | FINALIZADA o PARCIAL |
+| 10 | (vacía) | |
+| 11 | SKU · Nombre · Cantidad · Observaciones · Vencimiento/Nro. de Serie | |
+| 12+ | un registro por fila, en orden de carga | |
 
-Nombre del archivo: `inventario_<Ubicación>_<Sector>_<Persona>_<ID>` (sin tildes ni espacios). Los respaldos parciales llevan el prefijo `PARCIAL_`.
+Nombre del archivo: `inventario_<Ubicación>_<Sector>_control-<N>_<Personas>_<ID>` (sin tildes ni espacios). Los respaldos parciales llevan el prefijo `PARCIAL_`.
 
 ## Archivos
 

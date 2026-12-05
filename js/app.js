@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.1.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.2.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var CATALOGO = {};           // SKU normalizado -> {sku, nombre}
@@ -356,18 +356,65 @@
     return corto ? cod + ' · ' + corto : cod;
   }
 
-  function finalizadasDe(persona, ubicacion) {
-    return DB.todos('sesiones').then(function (ss) {
-      // sectores que esa persona ya finalizó o tiene en curso en este teléfono
-      return ss.filter(function (s) { return (s.estado === 'finalizada' || s.estado === 'abierta') && s.persona === persona && s.ubicacion === ubicacion; })
-        .map(function (s) { return s.sector; });
+  /* ---- Personas (selección múltiple) ---- */
+  var PERSONAS_SEL = [];
+  function personasDe(s) {
+    if (s.personas && s.personas.length) return s.personas.slice();
+    return String(s.persona || '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+  }
+  function mostrarPersonasSel() {
+    var b = $('sel-persona');
+    b.textContent = PERSONAS_SEL.length ? PERSONAS_SEL.join(', ') : 'Seleccionar...';
+    b.classList.toggle('vacio', !PERSONAS_SEL.length);
+    if (PERSONAS_SEL.length) b.classList.remove('err');
+  }
+  /* Modal con casillas; devuelve la lista elegida o null si se cancela */
+  function elegirPersonas(actuales, titulo) {
+    var lista = (DATOS.nombres || []).slice();
+    actuales.forEach(function (n) { if (lista.indexOf(n) < 0) lista.push(n); });
+    var html = '<p class="texto-sec" style="text-align:left">Se pueden elegir varias personas.</p><div class="checklist">' +
+      lista.map(function (n, i) {
+        return '<label class="check"><input type="checkbox" value="' + esc(n) + '"' + (actuales.indexOf(n) >= 0 ? ' checked' : '') + '><span>' + esc(n) + '</span></label>';
+      }).join('') + '</div><p id="personas-error" class="msg-error"></p>';
+    return abrirModal({
+      titulo: titulo || 'Personas que controlan',
+      html: html,
+      enFila: true,
+      botones: [
+        { texto: 'Cancelar', valor: null },
+        { texto: 'Aceptar', clase: 'btn-marino', alPulsar: function () {
+          var el = Array.prototype.filter.call($('modal-cuerpo').querySelectorAll('input[type=checkbox]'), function (c) { return c.checked; })
+            .map(function (c) { return c.value; });
+          if (!el.length) { $('personas-error').textContent = 'Elegir al menos una persona.'; return; }
+          cerrarModal(el);
+        } }
+      ]
     });
+  }
+  $('sel-persona').addEventListener('click', function () {
+    elegirPersonas(PERSONAS_SEL).then(function (el) {
+      if (el) { PERSONAS_SEL = el; mostrarPersonasSel(); }
+      $('sel-persona').focus();
+    });
+  });
+
+  /* ---- Estado de los sectores en el servidor (en curso / controlados) ---- */
+  var ESTADO_SECTORES = [];
+  function traerEstado() {
+    return API.estado(CFG.api_url, CLAVE).then(function (r) { ESTADO_SECTORES = r.sesiones || []; })
+      .catch(function () { ESTADO_SECTORES = []; });
+  }
+  function estadoSector(ubicacion, sector) {
+    var del = ESTADO_SECTORES.filter(function (r) { return r.ubicacion === ubicacion && r.sector === sector; });
+    return {
+      enCurso: del.filter(function (r) { return r.estado === 'EN CURSO'; })[0] || null,
+      controles: del.filter(function (r) { return r.estado === 'FINALIZADA'; }).length
+    };
   }
 
   function actualizarSectores() {
     var sel = $('sel-sector'), desc = $('sector-desc');
     var u = ubicacionActual();
-    var persona = $('sel-persona').value;
     var previo = sel.value;
     if (!u) {
       llenarSelect(sel, [], '');
@@ -375,14 +422,15 @@
       desc.hidden = true;
       return Promise.resolve();
     }
-    return finalizadasDe(persona, u.nombre).then(function (hechos) {
-      var disponibles = (u.sectores || []).filter(function (s) { return hechos.indexOf(s[0]) < 0; });
-      llenarSelect(sel, disponibles.map(function (s) { return { valor: s[0], texto: etiquetaSector(s[0], s[1]) }; }), previo);
-      sel.disabled = disponibles.length === 0;
-      if (!(u.sectores || []).length) { desc.textContent = 'Esta ubicación todavía no tiene sectores cargados.'; desc.hidden = false; }
-      else if (!disponibles.length) { desc.textContent = 'No quedan sectores disponibles para esta persona.'; desc.hidden = false; }
-      else mostrarDescSector();
-    });
+    llenarSelect(sel, (u.sectores || []).map(function (s) {
+      var e = estadoSector(u.nombre, s[0]);
+      var extra = e.enCurso ? ' — en curso' : (e.controles ? ' — controlado' + (e.controles > 1 ? ' ' + e.controles + ' veces' : '') : '');
+      return { valor: s[0], texto: etiquetaSector(s[0], s[1]) + extra };
+    }), previo);
+    sel.disabled = !(u.sectores || []).length;
+    if (!(u.sectores || []).length) { desc.textContent = 'Esta ubicación todavía no tiene sectores cargados.'; desc.hidden = false; }
+    else mostrarDescSector();
+    return Promise.resolve();
   }
 
   function mostrarDescSector() {
@@ -397,10 +445,10 @@
   }
 
   function llenarPantalla1(conservar) {
-    var p = conservar ? $('sel-persona').value : '';
     var u = conservar ? $('sel-ubicacion').value : '';
     var e = conservar ? $('sel-encargado').value : '';
-    llenarSelect($('sel-persona'), DATOS.nombres || [], p);
+    if (!conservar) PERSONAS_SEL = [];
+    mostrarPersonasSel();
     llenarSelect($('sel-ubicacion'), (DATOS.ubicaciones || []).map(function (x) { return x.nombre; }), u);
     llenarSelect($('sel-encargado'), (DATOS.encargados && DATOS.encargados.length ? DATOS.encargados : DATOS.nombres) || [], e);
     if (!conservar) llenarSelect($('sel-sector'), [], '');
@@ -412,23 +460,39 @@
     $('p1-error').textContent = '';
     ['sel-persona', 'sel-ubicacion', 'sel-sector', 'sel-encargado'].forEach(function (id) { $(id).classList.remove('err'); });
     mostrar('p1');
-    return llenarPantalla1(false).then(renderFinalizados);
+    var p = llenarPantalla1(false).then(renderFinalizados);
+    traerEstado().then(function () { if (!$('p1').hidden) actualizarSectores(); });
+    return p;
   }
 
-  ['sel-persona', 'sel-ubicacion', 'sel-sector', 'sel-encargado'].forEach(function (id) {
+  ['sel-ubicacion', 'sel-sector', 'sel-encargado'].forEach(function (id) {
     $(id).addEventListener('change', function () {
       var s = $(id);
       s.classList.toggle('vacio', !s.value);
       if (s.value) s.classList.remove('err');
-      if (id === 'sel-persona' || id === 'sel-ubicacion') actualizarSectores();
+      if (id === 'sel-ubicacion') actualizarSectores();
       if (id === 'sel-sector') mostrarDescSector();
     });
   });
 
+  function textoControl(n) { return (n || 1) + '° control'; }
+  function vecesTexto(n) { return n === 1 ? '1 vez' : n + ' veces'; }
+
+  function avisoEnCurso(sector, d) {
+    var quien = d && d.personas && d.personas.length ? ' por ' + d.personas.join(', ') : '';
+    var desde = d && d.inicio ? ' desde el ' + d.inicio : '';
+    return aviso('Sector en curso', 'El sector ' + sector + ' ya se está controlando' + quien + desde + '. No se puede empezar otro control hasta que ese se finalice.');
+  }
+  function avisoSinConexion(que) {
+    return aviso('Se necesita conexión', 'Para ' + que + ' se necesita conexión a internet, porque se verifica que nadie más esté controlando el sector. Después se puede cargar sin conexión.');
+  }
+
   $('btn-continuar').addEventListener('click', function () {
-    var campos = [['sel-persona', 'Nombre'], ['sel-ubicacion', 'Ubicación'], ['sel-sector', 'Sector'], ['sel-encargado', 'Encargado del sector']];
-    var faltan = campos.filter(function (c) { return !$(c[0]).value; });
-    campos.forEach(function (c) { $(c[0]).classList.toggle('err', !$(c[0]).value); });
+    var campos = [['sel-ubicacion', 'Ubicación'], ['sel-sector', 'Sector'], ['sel-encargado', 'Encargado del sector']];
+    var faltan = [];
+    $('sel-persona').classList.toggle('err', !PERSONAS_SEL.length);
+    if (!PERSONAS_SEL.length) faltan.push(['sel-persona', 'Nombre']);
+    campos.forEach(function (c) { $(c[0]).classList.toggle('err', !$(c[0]).value); if (!$(c[0]).value) faltan.push(c); });
     if (faltan.length) {
       $('p1-error').textContent = 'Falta seleccionar: ' + faltan.map(function (c) { return c[1]; }).join(', ') + '.';
       $(faltan[0][0]).focus();
@@ -440,7 +504,8 @@
     var sec = (u.sectores || []).filter(function (x) { return x[0] === cod; })[0] || [cod, ''];
     var s = {
       id: nuevoIdSesion(),
-      persona: $('sel-persona').value,
+      personas: PERSONAS_SEL.slice(),
+      persona: PERSONAS_SEL.join(', '),
       ubicacion: u.nombre,
       deposito: u.deposito || '',
       sector: cod,
@@ -449,11 +514,65 @@
       inicio: fechaHora(),
       cierre: '',
       estado: 'abierta',
+      control: 1,
       seq: 0,
       drive: null
     };
-    DB.put('sesiones', s).then(function () { return DB.put('meta', s.id, 'sesionAbierta'); }).then(function () { abrirSesion(s); });
+    function intentar(confirmado) {
+      modalEspera('Verificando el sector...', 'Comprobando que nadie más lo esté controlando.');
+      return API.iniciar(CFG.api_url, CLAVE, datosSesionParaDrive(s), confirmado).then(function (res) {
+        cerrarModal(null);
+        s.control = res.control || 1;
+        s.drive = { estado: 'parcial', url: res.url || '', carpeta: res.carpeta || '', fecha: fechaHora() };
+        return DB.put('sesiones', s).then(function () { return DB.put('meta', s.id, 'sesionAbierta'); }).then(function () { abrirSesion(s); });
+      }).catch(function (e) {
+        cerrarModal(null);
+        if (e.codigo === 'en_curso') { traerEstado().then(actualizarSectores); return avisoEnCurso(s.sector, e.datos); }
+        if (e.codigo === 'ya_controlado') {
+          var n = e.datos.controles || 1;
+          return confirmar('Sector ya controlado',
+            'El sector ' + s.sector + ' (' + s.ubicacion + ') ya se controló ' + vecesTexto(n) + '. ¿Desea hacer el ' + textoControl(n + 1) + '?',
+            'Sí, hacer el ' + textoControl(n + 1), 'No').then(function (si) { if (si) return intentar(true); });
+        }
+        if (e.codigo === 'clave') { manejarErrorFondo(e); return; }
+        if (e.codigo === 'red' || e.codigo === 'sin_url') return avisoSinConexion('empezar un sector');
+        return aviso('No se pudo empezar el sector', API.mensaje(e));
+      });
+    }
+    intentar(false);
   });
+
+  function eliminarSesion(id) {
+    DB.get('sesiones', id).then(function (s) {
+      if (!s) return;
+      return abrirModal({
+        titulo: '¿Eliminar el sector ' + s.sector + '?',
+        texto: 'Se borra todo lo cargado en este celular para el sector ' + s.sector + ' (' + s.ubicacion + ') y también su archivo del Drive, si se creó. No se puede deshacer.',
+        enFila: true,
+        botones: [{ texto: 'Cancelar', valor: false }, { texto: 'Eliminar', clase: 'btn-borrar', valor: true }]
+      }).then(function (si) {
+        if (!si) return;
+        modalEspera('Eliminando...', 'Borrando el registro y el archivo del Drive.');
+        return API.eliminar(CFG.api_url, CLAVE, id).then(function () {
+          return DB.registrosDe(id);
+        }).then(function (regs) {
+          return regs.reduce(function (p, r) { return p.then(function () { return DB.del('registros', r.id); }); }, Promise.resolve());
+        }).then(function () { return DB.del('sesiones', id); })
+          .then(function () { return DB.get('meta', 'sesionAbierta'); })
+          .then(function (ab) { if (ab === id) return DB.del('meta', 'sesionAbierta'); })
+          .then(function () {
+            cerrarModal(null);
+            toast('Sector eliminado', null, 2000);
+            traerEstado().then(actualizarSectores);
+            return renderFinalizados();
+          }).catch(function (e) {
+            cerrarModal(null);
+            if (e.codigo === 'red' || e.codigo === 'sin_url') return avisoSinConexion('eliminar un sector');
+            return aviso('No se pudo eliminar', API.mensaje(e));
+          });
+      });
+    });
+  }
 
   function renderFinalizados() {
     return DB.todos('sesiones').then(function (ss) {
@@ -481,12 +600,18 @@
           estado = '<span class="fin-estado pend">' + ICONOS.svg('alerta') + 'Pendiente de guardar en Drive</span>';
         }
         li.innerHTML =
-          '<div class="fin-titulo">' + esc(s.sector) + ' · ' + esc(s.ubicacion) + '</div>' +
-          '<div class="fin-dato">' + esc(s.persona) + ' · Encargado: ' + esc(s.encargado) + '</div>' +
+          '<div class="fin-cabeza"><div class="fin-titulo">' + esc(s.sector) + ' · ' + esc(s.ubicacion) + (s.control > 1 ? ' · ' + textoControl(s.control) : '') + '</div></div>' +
+          '<div class="fin-dato">' + esc(personasDe(s).join(', ')) + ' · Encargado: ' + esc(s.encargado) + '</div>' +
           '<div class="fin-dato">' + (s.lineas || 0) + ' líneas · ' + (enCurso ? 'Inicio: ' + esc(s.inicio) : esc(s.cierre)) + '</div>' + estado +
           '<div class="fin-botones"></div>';
         var bot = li.querySelector('.fin-botones');
         if (enCurso) {
+          var x = document.createElement('button');
+          x.type = 'button'; x.className = 'btn-icono fin-eliminar';
+          x.setAttribute('aria-label', 'Eliminar el sector ' + s.sector);
+          x.innerHTML = ICONOS.svg('x');
+          x.addEventListener('click', function () { eliminarSesion(s.id); });
+          li.querySelector('.fin-cabeza').appendChild(x);
           bot.appendChild(botonChico('Continuar', 'lapiz', 'btn-marino', function () { continuarSesion(s.id); }));
         } else if (!(s.drive && s.drive.estado === 'ok')) {
           bot.appendChild(botonChico('Reintentar', 'nubeSubir', 'btn-marino', function () { subirFinal(s.id, true); }));
@@ -530,8 +655,17 @@
         'Se podrá seguir cargando artículos en la misma sesión. Al volver a finalizar se actualiza el mismo archivo del Drive.',
         'Reabrir', 'Cancelar').then(function (ok) {
         if (!ok) return;
-        s.estado = 'abierta'; s.cierre = ''; s.cierreTs = 0;
-        return DB.put('sesiones', s).then(function () { return DB.put('meta', s.id, 'sesionAbierta'); }).then(function () { abrirSesion(s); });
+        modalEspera('Verificando el sector...', '');
+        return API.reabrir(CFG.api_url, CLAVE, s.id).then(function () {
+          cerrarModal(null);
+          s.estado = 'abierta'; s.cierre = ''; s.cierreTs = 0;
+          return DB.put('sesiones', s).then(function () { return DB.put('meta', s.id, 'sesionAbierta'); }).then(function () { abrirSesion(s); });
+        }).catch(function (e) {
+          cerrarModal(null);
+          if (e.codigo === 'en_curso') return avisoEnCurso(s.sector, e.datos);
+          if (e.codigo === 'red' || e.codigo === 'sin_url') return avisoSinConexion('reabrir un sector');
+          return aviso('No se pudo reabrir', API.mensaje(e));
+        });
       });
     });
   }
@@ -541,14 +675,27 @@
     SESION = s;
     return DB.registrosDe(s.id).then(function (rs) {
       REGISTROS = rs.sort(function (a, b) { return a.seq - b.seq; });
-      $('barra-sector').textContent = s.sector + ' · ' + s.ubicacion;
-      $('barra-personas').textContent = s.persona + ' · ' + s.encargado;
+      pintarBarra();
       mostrar('p2');
       limpiarForm();
       renderRegistros();
       $('obs-contador').textContent = '0/' + CFG.MAX_OBSERVACIONES;
       $('f-obs').maxLength = CFG.MAX_OBSERVACIONES;
       document.documentElement.style.setProperty('--pulsacion', CFG.PULSACION_LARGA_MS + 'ms');
+    });
+  }
+
+  function pintarBarra() {
+    var s = SESION;
+    $('barra-sector').textContent = s.sector + ' · ' + s.ubicacion + (s.control > 1 ? ' · ' + textoControl(s.control) : '');
+    $('barra-personas').textContent = personasDe(s).join(', ') + ' · Enc.: ' + s.encargado;
+  }
+  function cambiarPersonas() {
+    elegirPersonas(personasDe(SESION), 'Personas que controlan este sector').then(function (el) {
+      if (!el) return;
+      SESION.personas = el;
+      SESION.persona = el.join(', ');
+      DB.put('sesiones', SESION).then(function () { pintarBarra(); toast('Personas actualizadas', null, 1600); });
     });
   }
 
@@ -584,9 +731,10 @@
     for (var i = 0; i < INDICE.length; i++) {
       var k = INDICE[i].k.toLowerCase();
       var p = k.indexOf(q);
-      if (p === 0) { if (inicio.length <= limite) inicio.push(INDICE[i]); }
+      if (p === 0 && k === q) inicio.unshift(INDICE[i]);
+      else if (p === 0) { if (inicio.length <= limite) inicio.push(INDICE[i]); }
       else if (p > 0 && contiene.length <= limite) contiene.push(INDICE[i]);
-      if (inicio.length > limite) break;
+
     }
     var todo = inicio.concat(contiene);
     return { res: todo.slice(0, limite), mas: todo.length > limite };
@@ -605,7 +753,8 @@
       L.ul.innerHTML = '<li class="opcion-vacia">Sin coincidencias en el catálogo</li>';
     } else {
       L.ul.innerHTML = r.res.map(function (a, i) {
-        return '<li class="opcion" role="option" id="sug-' + nombre + '-' + i + '" data-sku="' + esc(a.k) + '" aria-selected="false">' +
+        var elegido = form.sel === a.k;
+        return '<li class="opcion' + (elegido ? ' activa' : '') + '" role="option" id="sug-' + nombre + '-' + i + '" data-sku="' + esc(a.k) + '" aria-selected="' + elegido + '">' +
           '<span class="opcion-nombre">' + esc(a.nombre) + '</span>' +
           '<span class="opcion-linea"><span class="opcion-sku">' + esc(a.k) + '</span>' +
           (a.marca ? '<span class="opcion-marca">' + esc(a.marca) + '</span>' : '') + '</span></li>';
@@ -640,7 +789,7 @@
   Object.keys(LISTAS).forEach(function (nombre) {
     var L = LISTAS[nombre];
     // pointerdown + preventDefault: se elige antes de que el campo pierda el foco
-    L.ul.addEventListener('pointerdown', function (e) { if (!e.target.closest('.opcion-mas')) e.preventDefault(); });
+    L.ul.addEventListener('pointerdown', function (e) { e.preventDefault(); });
     L.ul.addEventListener('click', function (e) {
       if (e.target.closest('[data-mas]')) {
         L.limite += CFG.MAX_SUGERENCIAS;
@@ -670,11 +819,14 @@
       form.sel = k;
       fNombre.value = CATALOGO[k].nombre;
       form.nombreAuto = true;
-      cerrarSugerencias();
+      cerrarLista('nombre');
+      mostrarLista('sku');   // sigue mostrando otros SKU parecidos (ej.: 32791 y 32791-F)
     } else {
       if (form.sel) {
+        var previo = CATALOGO[form.sel];
         form.sel = null;
-        if (form.nombreAuto) { fNombre.value = ''; form.nombreAuto = false; }
+        if (form.nombreAuto || (previo && fNombre.value === previo.nombre)) fNombre.value = '';
+        form.nombreAuto = false;
       }
       mostrarLista('sku');
     }
@@ -695,7 +847,7 @@
     form.nombreAuto = false;
     if (form.sel && fNombre.value !== CATALOGO[form.sel].nombre) {
       form.sel = null;
-      if (form.skuAuto) { fSku.value = ''; form.skuAuto = false; }
+      fSku.value = ''; form.skuAuto = false;   // el SKU era del artículo anterior
     }
     quitarError(fNombre);
     mostrarLista('nombre');
@@ -707,6 +859,22 @@
     var L = LISTAS.nombre, items = L.ul.querySelectorAll('.opcion');
     if (!L.ul.hidden && items.length) elegirArticulo(items[Math.max(L.activa, 0)].getAttribute('data-sku'));
     else if (form.sel) fCant.focus();
+  });
+
+  /* ---- Botón X para borrar lo escrito en SKU, nombre y cantidad ---- */
+  document.querySelectorAll('.limpiar-campo').forEach(function (b) {
+    b.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+    b.addEventListener('click', function () {
+      var c = $(b.getAttribute('data-campo'));
+      if (c.readOnly) return;
+      c.value = '';
+      c.dispatchEvent(new Event('input', { bubbles: true }));
+      c.focus();
+    });
+  });
+  document.addEventListener('focusin', function (e) {
+    if (e.target !== fSku) cerrarLista('sku');
+    if (e.target !== fNombre) cerrarLista('nombre');
   });
 
   /* ---- Cantidad ---- */
@@ -1027,9 +1195,10 @@
   /* ================= Planilla (filas comunes para Drive y Excel) ================= */
   function filasPlanilla(s, regs, estado) {
     var filas = [
-      [{ v: 'Persona', negrita: true }, s.persona],
+      [{ v: 'Personas', negrita: true }, personasDe(s).join(', ')],
       [{ v: 'Ubicación', negrita: true }, s.ubicacion],
       [{ v: 'Sector', negrita: true }, s.sector],
+      [{ v: 'Control', negrita: true }, textoControl(s.control)],
       [{ v: 'Encargado', negrita: true }, s.encargado],
       [{ v: 'Fecha de inicio', negrita: true }, s.inicio],
       [{ v: 'Fecha de cierre', negrita: true }, estado === 'PARCIAL' ? '' : s.cierre],
@@ -1042,7 +1211,7 @@
     return filas;
   }
   function nombreBase(s) {
-    return limpiarNombreArchivo('inventario_' + s.ubicacion + '_' + s.sector + '_' + s.persona + '_' + s.id);
+    return limpiarNombreArchivo('inventario_' + s.ubicacion + '_' + s.sector + '_control-' + (s.control || 1) + '_' + personasDe(s).join('-').slice(0, 60) + '_' + s.id);
   }
 
   function descargarExcel(sesionId) {
@@ -1050,7 +1219,7 @@
       return DB.registrosDe(sesionId).then(function (regs) {
         regs.sort(function (a, b) { return a.seq - b.seq; });
         var estado = s.estado === 'finalizada' ? 'FINALIZADA' : 'PARCIAL';
-        var blob = XLSX_MINI.libro('Inventario', filasPlanilla(s, regs, estado), { fijarFilas: 10, anchos: [16, 48, 11, 36, 28] });
+        var blob = XLSX_MINI.libro('Inventario', filasPlanilla(s, regs, estado), { fijarFilas: 11, anchos: [16, 48, 11, 36, 28] });
         var nombre = (estado === 'PARCIAL' ? 'PARCIAL_' : '') + nombreBase(s) + '.xlsx';
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
@@ -1064,7 +1233,7 @@
 
   /* ================= Drive ================= */
   function datosSesionParaDrive(s) {
-    return { id: s.id, persona: s.persona, ubicacion: s.ubicacion, sector: s.sector, encargado: s.encargado, inicio: s.inicio, cierre: s.cierre };
+    return { id: s.id, personas: personasDe(s), persona: personasDe(s).join(', '), ubicacion: s.ubicacion, sector: s.sector, encargado: s.encargado, inicio: s.inicio, cierre: s.cierre, control: s.control || 1 };
   }
   function subir(sesionId, estado) {
     return DB.get('sesiones', sesionId).then(function (s) {
@@ -1073,6 +1242,7 @@
         var lista = regs.map(function (r) { return { sku: r.sku, nombre: r.nombre, cantidad: r.cantidad, obs: r.obs || '', venc: r.venc || '' }; });
         return API.guardar(CFG.api_url, CLAVE, datosSesionParaDrive(s), lista, estado).then(function (res) {
           return DB.get('sesiones', sesionId).then(function (s2) {
+            if (res.control) s2.control = res.control;
             s2.drive = { estado: estado === 'PARCIAL' ? 'parcial' : 'ok', url: res.url || '', carpeta: res.carpeta || '', fecha: fechaHora() };
             if (estado !== 'PARCIAL') s2.lineas = regs.length;
             return DB.put('sesiones', s2).then(function () { if (SESION && SESION.id === s2.id) SESION.drive = s2.drive; return res; });
@@ -1199,6 +1369,7 @@
   $('btn-menu-p2').addEventListener('click', function () {
     abrirMenu([
       { texto: 'Volver a la pantalla principal', icono: 'casa', fn: volverInicio },
+      { texto: 'Agregar o quitar personas', icono: 'personas', fn: cambiarPersonas },
       { texto: 'Finalizar inventario del sector', icono: 'bandera', fn: finalizar },
       { texto: 'Guardar respaldo en el Drive', icono: 'nubeSubir', fn: respaldoDrive },
       { texto: 'Descargar respaldo en Excel', icono: 'descargar', fn: function () { descargarExcel(SESION.id); } },
