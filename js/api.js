@@ -1,0 +1,55 @@
+/* Comunicación con el Apps Script (lee "Datos" y guarda las planillas en el Drive).
+   Se usa POST con text/plain para evitar la consulta previa de CORS. */
+var API = (function () {
+  var TIEMPO_MAX = 45000;
+
+  function llamar(url, cuerpo) {
+    if (!url) return Promise.reject(error('sin_url'));
+    var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var temporizador = setTimeout(function () { if (ctrl) ctrl.abort(); }, TIEMPO_MAX);
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(cuerpo),
+      redirect: 'follow',
+      cache: 'no-store',
+      signal: ctrl ? ctrl.signal : undefined
+    }).then(function (r) {
+      if (!r.ok) throw error('http_' + r.status);
+      return r.json().catch(function () { throw error('respuesta'); });
+    }).then(function (j) {
+      if (!j || !j.ok) throw error((j && j.error) || 'desconocido', j && j.detalle);
+      return j;
+    }, function (e) {
+      if (e && e.codigo) throw e;
+      throw error('red');
+    }).finally(function () { clearTimeout(temporizador); });
+  }
+
+  function error(codigo, detalle) {
+    var e = new Error(codigo);
+    e.codigo = codigo;
+    e.detalle = detalle || '';
+    return e;
+  }
+
+  function mensaje(e) {
+    var c = e && e.codigo;
+    if (c === 'clave') return 'Clave incorrecta.';
+    if (c === 'red') return 'No hay conexión o el servidor no respondió.';
+    if (c === 'sin_url') return 'La app todavía no tiene configurada la dirección del Apps Script.';
+    if (c === 'sin_clave_configurada') return 'Falta configurar la clave en el Apps Script.';
+    if (c === 'respuesta') return 'El Apps Script respondió algo inesperado. Revisar que esté publicado con acceso para "Cualquier persona".';
+    if (c && c.indexOf('http_') === 0) return 'El servidor respondió con un error (' + c.slice(5) + ').';
+    return 'Error del servidor' + (e && e.detalle ? ': ' + e.detalle : '.');
+  }
+
+  return {
+    ping: function (url, clave) { return llamar(url, { accion: 'ping', clave: clave }); },
+    datos: function (url, clave) { return llamar(url, { accion: 'datos', clave: clave }); },
+    guardar: function (url, clave, sesion, registros, estado) {
+      return llamar(url, { accion: 'guardar', clave: clave, sesion: sesion, registros: registros, estado: estado });
+    },
+    mensaje: mensaje
+  };
+})();

@@ -1,0 +1,7 @@
+{
+  "version": "1.0.0",
+  "api_url": "",
+  "PULSACION_LARGA_MS": 1000,
+  "MAX_OBSERVACIONES": 250,
+  "MAX_SUGERENCIAS": 8
+}

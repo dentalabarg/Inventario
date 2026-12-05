@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F4F6F9" id="meta-theme">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Inventario">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>Inventario 2026 · Dentalab</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<script>
+/* Tema antes del primer pintado, para evitar parpadeo */
+(function () {
+  var t = 'auto';
+  try { t = localStorage.getItem('inv-tema') || 'auto'; } catch (e) {}
+  var oscuro = t === 'oscuro' || (t === 'auto' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = oscuro ? 'dark' : 'light';
+  var m = document.getElementById('meta-theme');
+  if (m) m.content = oscuro ? '#0E141C' : '#F4F6F9';
+})();
+</script>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+
+<!-- Carga inicial -->
+<div id="cargando" class="pantalla pantalla-centrada" aria-live="polite">
+  <div class="spinner" aria-hidden="true"></div>
+  <p class="texto-sec" id="cargando-texto">Cargando...</p>
+</div>
+
+<!-- Pantalla 0: clave del celular -->
+<main id="p-clave" class="pantalla pantalla-centrada" hidden>
+  <div class="bloque-central">
+    <h1 class="titulo">Configurar este celular</h1>
+    <p class="texto-sec">Ingresar la clave del inventario. Se pide una sola vez en cada celular.</p>
+    <div class="campo">
+      <label for="f-clave">Clave del inventario</label>
+      <input id="f-clave" class="control" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+    </div>
+    <p id="clave-error" class="msg-error" role="alert"></p>
+    <button id="btn-clave" class="btn btn-marino btn-full" type="button">Guardar</button>
+  </div>
+</main>
+
+<!-- Pantalla 1: inicio de sector -->
+<main id="p1" class="pantalla" hidden>
+  <div class="p1-barra">
+    <button class="btn-icono" id="btn-menu-p1" type="button" aria-label="Configuración" aria-haspopup="menu" data-icono="ajustes"></button>
+  </div>
+  <section class="p1-hero">
+    <div class="bloque-central">
+      <h1 class="titulo">Inventario 2026</h1>
+      <div class="campo">
+        <label for="sel-persona">Nombre</label>
+        <select id="sel-persona" class="control select"></select>
+      </div>
+      <div class="campo">
+        <label for="sel-ubicacion">Ubicación</label>
+        <select id="sel-ubicacion" class="control select"></select>
+      </div>
+      <div class="campo">
+        <label for="sel-sector">Sector</label>
+        <select id="sel-sector" class="control select"></select>
+        <p id="sector-desc" class="ayuda-sector" hidden></p>
+      </div>
+      <div class="campo">
+        <label for="sel-encargado">Encargado del sector</label>
+        <select id="sel-encargado" class="control select"></select>
+      </div>
+      <p id="p1-error" class="msg-error" role="alert"></p>
+      <button id="btn-continuar" class="btn btn-marino btn-full" type="button">Continuar</button>
+      <a id="link-finalizados" class="link-finalizados" href="#finalizados" hidden></a>
+    </div>
+  </section>
+  <section id="finalizados" class="finalizados" hidden>
+    <h2 class="subtitulo">Sectores finalizados en este teléfono</h2>
+    <ul id="lista-finalizados" class="lista-finalizados"></ul>
+  </section>
+</main>
+
+<!-- Pantalla 2: carga de artículos -->
+<main id="p2" class="pantalla" hidden>
+  <header class="barra-sup">
+    <button class="barra-info" id="barra-info" type="button" aria-label="Ver descripción del sector">
+      <span class="barra-sector" id="barra-sector"></span>
+      <span class="barra-personas" id="barra-personas"></span>
+    </button>
+    <span class="barra-cuenta" id="barra-cuenta" aria-label="Registros cargados">0</span>
+    <button class="btn-icono" id="btn-menu-p2" type="button" aria-label="Menú" aria-haspopup="menu" data-icono="menu"></button>
+  </header>
+
+  <div class="p2-cuerpo">
+    <form id="form-art" class="tarjeta form-art" autocomplete="off" novalidate>
+      <div class="form-cabecera">
+        <p id="aviso-edicion" class="aviso-edicion" hidden>Editando registro</p>
+        <button id="btn-limpiar" class="btn-icono btn-limpiar" type="button" aria-label="Limpiar todos los campos" data-icono="x"></button>
+      </div>
+
+      <div class="campo">
+        <label for="f-sku">SKU</label>
+        <input id="f-sku" class="control mono mayus" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="next">
+      </div>
+
+      <div class="campo campo-sugerencias">
+        <label for="f-nombre">Nombre del producto</label>
+        <input id="f-nombre" class="control" type="text" autocomplete="off" spellcheck="false" enterkeyhint="search"
+               role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias">
+        <ul id="sugerencias" class="desplegable" role="listbox" hidden></ul>
+      </div>
+
+      <div class="campo">
+        <label for="f-cant">Cantidad</label>
+        <input id="f-cant" class="control mono" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next">
+        <p id="cant-ayuda" class="ayuda" hidden>Número de serie: la cantidad queda fija en 1.</p>
+      </div>
+
+      <div class="campo campo-combo">
+        <label for="f-venc">Vencimiento / Nro. de serie</label>
+        <div class="combo">
+          <input id="f-venc" class="control" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next"
+                 placeholder="Elegir o escribir nro. de serie" aria-controls="opciones-venc">
+          <button id="btn-venc" class="combo-btn" type="button" aria-label="Ver opciones de vencimiento" aria-expanded="false" data-icono="caret"></button>
+        </div>
+        <ul id="opciones-venc" class="desplegable" role="listbox" hidden></ul>
+      </div>
+
+      <div class="campo">
+        <label for="f-obs">Observaciones <span class="contador" id="obs-contador">0/250</span></label>
+        <textarea id="f-obs" class="control" rows="2" maxlength="250"></textarea>
+      </div>
+
+      <p id="form-error" class="msg-error" role="alert"></p>
+
+      <div class="form-botones">
+        <button id="btn-guardar" class="btn btn-naranja btn-full" type="submit">Guardar artículo</button>
+        <button id="btn-cancelar-ed" class="btn btn-fantasma btn-full" type="button" hidden>Cancelar edición</button>
+      </div>
+    </form>
+
+    <section class="tarjeta lista-sec" aria-labelledby="lista-titulo">
+      <h2 class="lista-titulo" id="lista-titulo">Artículos cargados</h2>
+      <ul id="lista-registros" class="lista-registros"></ul>
+      <p class="ayuda ayuda-lista">Mantener pulsada una fila para editar o borrar</p>
+    </section>
+  </div>
+</main>
+
+<!-- Menú flotante -->
+<div id="menu" class="menu" role="menu" hidden></div>
+
+<!-- Modal -->
+<div id="modal-fondo" class="modal-fondo" hidden>
+  <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
+    <h2 id="modal-titulo" class="modal-titulo"></h2>
+    <div id="modal-cuerpo" class="modal-cuerpo"></div>
+    <div id="modal-botones" class="modal-botones"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="js/iconos.js"></script>
+<script src="js/db.js"></script>
+<script src="js/api.js"></script>
+<script src="js/xlsx.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

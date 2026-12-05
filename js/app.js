@@ -1,0 +1,1163 @@
+/* Inventario 2026 · Dentalab — lógica de la app */
+(function () {
+  'use strict';
+
+  /* ================= Estado ================= */
+  var CFG = { version: '1.0.0', api_url: '', PULSACION_LARGA_MS: 1000, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 8 };
+  var CLAVE = '';
+  var DATOS = null;            // listas y catálogo
+  var CATALOGO = {};           // SKU normalizado -> {sku, nombre}
+  var INDICE = [];             // [{k: sku normalizado, t: texto normalizado, sku, nombre}]
+  var SESION = null;           // sesión abierta
+  var REGISTROS = [];          // registros de la sesión abierta
+  var form = { sel: null, skuAuto: false, nombreAuto: false, editId: null };
+  var guardando = false;
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ================= Utilidades ================= */
+  function dos(n) { return (n < 10 ? '0' : '') + n; }
+  function fechaHora(d) {
+    d = d || new Date();
+    return dos(d.getDate()) + '-' + dos(d.getMonth() + 1) + '-' + d.getFullYear() + ' ' + dos(d.getHours()) + ':' + dos(d.getMinutes());
+  }
+  function sinTildes(s) { return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, ''); }
+  function normTexto(s) { return sinTildes(s).toLowerCase().replace(/\s+/g, ' ').trim(); }
+  function normSku(s) { return String(s || '').toUpperCase().replace(/\s+/g, ''); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function limpiarNombreArchivo(s) {
+    return sinTildes(s).replace(/\s+/g, '-').replace(/[^A-Za-z0-9_.-]/g, '').replace(/-+/g, '-');
+  }
+  function hex(n) {
+    var b = new Uint8Array(n);
+    (window.crypto || window.msCrypto).getRandomValues(b);
+    return Array.prototype.map.call(b, function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('').slice(0, n * 2);
+  }
+  function nuevoIdSesion() {
+    var d = new Date();
+    return d.getFullYear() + dos(d.getMonth() + 1) + dos(d.getDate()) + '-' + dos(d.getHours()) + dos(d.getMinutes()) + '-' + hex(3);
+  }
+  function vibrar(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
+
+  var toastTimer = null;
+  function toast(texto, accion, ms) {
+    var t = $('toast');
+    t.innerHTML = '<span>' + esc(texto) + '</span>';
+    if (accion) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = accion.texto;
+      b.addEventListener('click', function () { t.hidden = true; accion.fn(); });
+      t.appendChild(b);
+    }
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    if (ms !== 0) toastTimer = setTimeout(function () { t.hidden = true; }, ms || 2600);
+  }
+
+  function iconosEstaticos(raiz) {
+    (raiz || document).querySelectorAll('[data-icono]').forEach(function (el) {
+      if (!el.querySelector('svg')) el.insertAdjacentHTML('afterbegin', ICONOS.svg(el.getAttribute('data-icono')));
+    });
+  }
+
+  function mostrar(id) {
+    ['cargando', 'p-clave', 'p1', 'p2'].forEach(function (p) { $(p).hidden = p !== id; });
+    cerrarMenu();
+    window.scrollTo(0, 0);
+  }
+
+  /* ================= Tema ================= */
+  function temaGuardado() { try { return localStorage.getItem('inv-tema') || 'auto'; } catch (e) { return 'auto'; } }
+  function aplicarTema() {
+    var t = temaGuardado();
+    var oscuro = t === 'oscuro' || (t === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = oscuro ? 'dark' : 'light';
+    $('meta-theme').content = oscuro ? '#0E141C' : '#F4F6F9';
+  }
+  function fijarTema(t) {
+    try { localStorage.setItem('inv-tema', t); } catch (e) {}
+    aplicarTema();
+  }
+  if (window.matchMedia) {
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    var alCambiar = function () { if (temaGuardado() === 'auto') aplicarTema(); };
+    if (mq.addEventListener) mq.addEventListener('change', alCambiar); else if (mq.addListener) mq.addListener(alCambiar);
+  }
+
+  /* ================= Modal ================= */
+  var modalResolver = null;
+  var focoPrevio = null;
+
+  function abrirModal(op) {
+    cerrarMenu();
+    return new Promise(function (resolver) {
+      if (modalResolver) modalResolver(null);
+      modalResolver = resolver;
+      focoPrevio = document.activeElement;
+      renderModal(op);
+      $('modal-fondo').hidden = false;
+      var primero = $('modal-botones').querySelector('button');
+      setTimeout(function () { if (primero) primero.focus(); }, 30);
+    });
+  }
+  function renderModal(op) {
+    $('modal-titulo').textContent = op.titulo || '';
+    var cuerpo = $('modal-cuerpo');
+    cuerpo.innerHTML = '';
+    if (op.html) cuerpo.innerHTML = op.html;
+    else if (op.texto) cuerpo.innerHTML = '<p>' + esc(op.texto) + '</p>';
+    var cont = $('modal-botones');
+    cont.innerHTML = '';
+    cont.className = 'modal-botones' + (op.enFila ? ' fila-2' : '');
+    (op.botones || []).forEach(function (b) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-full ' + (b.clase || 'btn-fantasma');
+      btn.innerHTML = (b.icono ? ICONOS.svg(b.icono) : '') + '<span>' + esc(b.texto) + '</span>';
+      btn.addEventListener('click', function () {
+        if (b.alPulsar) { b.alPulsar(); return; }
+        cerrarModal(b.valor);
+      });
+      cont.appendChild(btn);
+    });
+  }
+  function cerrarModal(valor) {
+    $('modal-fondo').hidden = true;
+    var r = modalResolver; modalResolver = null;
+    if (r) r(valor === undefined ? null : valor);
+    if (focoPrevio && focoPrevio.focus && document.body.contains(focoPrevio)) { try { focoPrevio.focus({ preventScroll: true }); } catch (e) {} }
+  }
+  function aviso(titulo, texto) {
+    return abrirModal({ titulo: titulo, texto: texto, botones: [{ texto: 'Aceptar', clase: 'btn-marino', valor: true }] });
+  }
+  function confirmar(titulo, texto, si, no, claseSi) {
+    return abrirModal({
+      titulo: titulo, texto: texto, enFila: true,
+      botones: [{ texto: no || 'Cancelar', valor: false }, { texto: si || 'Aceptar', clase: claseSi || 'btn-marino', valor: true }]
+    });
+  }
+  function modalEspera(titulo, texto) {
+    $('modal-titulo').textContent = titulo;
+    $('modal-cuerpo').innerHTML = '<div class="spinner" aria-hidden="true"></div><p class="texto-sec">' + esc(texto || '') + '</p>';
+    $('modal-botones').innerHTML = '';
+    $('modal-fondo').hidden = false;
+  }
+  $('modal-fondo').addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && modalResolver) cerrarModal(null);
+  });
+
+  /* ================= Menú ================= */
+  function abrirMenu(items, boton) {
+    var m = $('menu');
+    if (!m.hidden && m.dataset.origen === boton.id) { cerrarMenu(); return; }
+    m.innerHTML = '';
+    m.dataset.origen = boton.id;
+    items.forEach(function (it) {
+      if (it.sep) { m.insertAdjacentHTML('beforeend', '<div class="menu-sep" role="separator"></div>'); return; }
+      if (it.tema) {
+        m.insertAdjacentHTML('beforeend', '<div class="menu-etiqueta">Tema</div>');
+        var g = document.createElement('div');
+        g.className = 'tema-toggle'; g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Tema');
+        [['auto', 'Automático'], ['claro', 'Claro'], ['oscuro', 'Oscuro']].forEach(function (o) {
+          var b = document.createElement('button');
+          b.type = 'button'; b.className = 'tema-opt' + (temaGuardado() === o[0] ? ' activa' : '');
+          b.textContent = o[1]; b.setAttribute('aria-pressed', temaGuardado() === o[0] ? 'true' : 'false');
+          b.addEventListener('click', function () {
+            fijarTema(o[0]);
+            g.querySelectorAll('.tema-opt').forEach(function (x) { x.classList.remove('activa'); x.setAttribute('aria-pressed', 'false'); });
+            b.classList.add('activa'); b.setAttribute('aria-pressed', 'true');
+          });
+          g.appendChild(b);
+        });
+        m.appendChild(g);
+        return;
+      }
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'menu-item'; b.setAttribute('role', 'menuitem');
+      b.innerHTML = ICONOS.svg(it.icono) + '<span>' + esc(it.texto) + '</span>';
+      b.addEventListener('click', function () { cerrarMenu(); it.fn(); });
+      m.appendChild(b);
+    });
+    m.hidden = false;
+    boton.setAttribute('aria-expanded', 'true');
+    var primero = m.querySelector('button');
+    if (primero) primero.focus({ preventScroll: true });
+  }
+  function cerrarMenu() {
+    var m = $('menu');
+    if (m.hidden) return;
+    m.hidden = true;
+    var b = m.dataset.origen && $(m.dataset.origen);
+    if (b) b.setAttribute('aria-expanded', 'false');
+  }
+  document.addEventListener('pointerdown', function (e) {
+    var m = $('menu');
+    if (!m.hidden && !m.contains(e.target) && !(e.target.closest && e.target.closest('[aria-haspopup="menu"]'))) cerrarMenu();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') cerrarMenu(); });
+
+  /* ================= Configuración y datos ================= */
+  function cargarConfig() {
+    return fetch('config.json', { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('config'); return r.json(); })
+      .then(function (c) { Object.assign(CFG, c); return DB.put('meta', CFG, 'config'); })
+      .catch(function () {
+        return DB.get('meta', 'config').then(function (c) { if (c) Object.assign(CFG, c); });
+      });
+  }
+
+  function prepararCatalogo() {
+    CATALOGO = {}; INDICE = [];
+    (DATOS.articulos || []).forEach(function (a) {
+      var sku = String(a[0] || '').trim(), nombre = String(a[1] || '').trim();
+      if (!sku || !nombre) return;
+      var k = normSku(sku);
+      if (CATALOGO[k]) return;
+      CATALOGO[k] = { sku: k, nombre: nombre };
+      INDICE.push({ k: k, t: normTexto(nombre) + ' ' + k.toLowerCase(), nombre: nombre });
+    });
+  }
+
+  function opcionesVenc() {
+    return (DATOS && DATOS.vencimientos || []).filter(function (v) { return v && v.charAt(0) !== '('; });
+  }
+
+  function traerDatos() {
+    return API.datos(CFG.api_url, CLAVE).then(function (d) {
+      delete d.ok;
+      DATOS = d;
+      prepararCatalogo();
+      return DB.put('meta', d, 'datos').then(function () { return d; });
+    });
+  }
+
+  /* ================= Arranque ================= */
+  function arrancar() {
+    iconosEstaticos();
+    aplicarTema();
+    if (navigator.storage && navigator.storage.persist) { navigator.storage.persist().catch(function () {}); }
+    registrarSW();
+
+    cargarConfig()
+      .then(function () { return DB.get('meta', 'clave'); })
+      .then(function (c) {
+        CLAVE = c || '';
+        // Configuración por link: ...#clave=XXXX
+        var m = /(?:^|[#&])clave=([^&]+)/.exec(location.hash || '');
+        if (m) {
+          CLAVE = decodeURIComponent(m[1]);
+          history.replaceState(null, '', location.pathname + location.search);
+          return DB.put('meta', CLAVE, 'clave');
+        }
+      })
+      .then(function () { return DB.get('meta', 'datos'); })
+      .then(function (d) {
+        if (d) { DATOS = d; prepararCatalogo(); }
+        if (!CLAVE) { pantallaClave(); return; }
+        if (DATOS) {
+          continuarInicio();
+          traerDatos().then(function () { refrescarListasVisibles(); }).catch(manejarErrorFondo);
+          return;
+        }
+        $('cargando-texto').textContent = 'Cargando listas y catálogo...';
+        return traerDatos().then(continuarInicio).catch(function (e) {
+          if (e.codigo === 'clave') { pantallaClave('La clave guardada no es válida. Ingresarla de nuevo.'); return; }
+          errorInicial(API.mensaje(e));
+        });
+      })
+      .catch(function (e) { errorInicial('No se pudo iniciar la app: ' + (e && e.message || e)); });
+
+    window.addEventListener('online', reintentarPendientes);
+  }
+
+  function manejarErrorFondo(e) {
+    if (e && e.codigo === 'clave') {
+      CLAVE = '';
+      DB.del('meta', 'clave');
+      toast('La clave del inventario cambió. Ingresarla de nuevo.', { texto: 'Ingresar', fn: function () { pantallaClave(); } }, 0);
+    }
+  }
+
+  function errorInicial(texto) {
+    mostrar('cargando');
+    $('cargando').innerHTML = '<div class="bloque-central"><h1 class="titulo">No se pudieron cargar las listas</h1>' +
+      '<p class="texto-sec">' + esc(texto) + '</p>' +
+      '<button class="btn btn-marino btn-full" type="button" id="btn-reintentar">Reintentar</button>' +
+      '<button class="btn btn-fantasma btn-full" type="button" id="btn-otra-clave">Cambiar clave</button></div>';
+    $('btn-reintentar').addEventListener('click', function () { location.reload(); });
+    $('btn-otra-clave').addEventListener('click', function () { pantallaClave(); });
+  }
+
+  function continuarInicio() {
+    return DB.get('meta', 'sesionAbierta').then(function (id) {
+      if (!id) return null;
+      return DB.get('sesiones', id);
+    }).then(function (s) {
+      if (s && s.estado === 'abierta') return abrirSesion(s);
+      return irPantalla1();
+    }).then(function () { reintentarPendientes(); });
+  }
+
+  /* ================= Pantalla clave ================= */
+  function pantallaClave(msg) {
+    mostrar('p-clave');
+    $('clave-error').textContent = msg || '';
+    $('f-clave').value = '';
+    setTimeout(function () { $('f-clave').focus(); }, 50);
+  }
+  function guardarClave() {
+    var v = $('f-clave').value.trim();
+    var err = $('clave-error');
+    if (!v) { err.textContent = 'Ingresar la clave.'; $('f-clave').classList.add('err'); $('f-clave').focus(); return; }
+    $('f-clave').classList.remove('err');
+    var b = $('btn-clave');
+    b.disabled = true; b.textContent = 'Verificando...';
+    API.ping(CFG.api_url, v).then(function () {
+      CLAVE = v;
+      return DB.put('meta', v, 'clave');
+    }).then(function () {
+      mostrar('cargando');
+      $('cargando-texto').textContent = 'Cargando listas y catálogo...';
+      return traerDatos().then(continuarInicio).catch(function (e) { errorInicial(API.mensaje(e)); });
+    }).catch(function (e) {
+      err.textContent = API.mensaje(e);
+      if (e.codigo === 'clave') { $('f-clave').classList.add('err'); $('f-clave').select(); }
+    }).finally(function () { b.disabled = false; b.textContent = 'Guardar'; });
+  }
+  $('btn-clave').addEventListener('click', guardarClave);
+  $('f-clave').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); guardarClave(); } });
+
+  /* ================= Pantalla 1 ================= */
+  function llenarSelect(sel, valores, actual) {
+    var html = '<option value="">Seleccionar...</option>';
+    valores.forEach(function (v) {
+      var val = typeof v === 'object' ? v.valor : v;
+      var txt = typeof v === 'object' ? v.texto : v;
+      html += '<option value="' + esc(val) + '">' + esc(txt) + '</option>';
+    });
+    sel.innerHTML = html;
+    if (actual && valores.some(function (v) { return (typeof v === 'object' ? v.valor : v) === actual; })) sel.value = actual;
+    else sel.value = '';
+    sel.classList.toggle('vacio', !sel.value);
+  }
+
+  function ubicacionActual() {
+    var n = $('sel-ubicacion').value;
+    return (DATOS.ubicaciones || []).filter(function (u) { return u.nombre === n; })[0] || null;
+  }
+
+  function etiquetaSector(cod, desc) {
+    var corto = String(desc || '');
+    var i = corto.indexOf(':');
+    if (i > 0 && i <= 40) corto = corto.slice(0, i);
+    if (corto.length > 42) corto = corto.slice(0, 40).trim() + '…';
+    return corto ? cod + ' · ' + corto : cod;
+  }
+
+  function finalizadasDe(persona, ubicacion) {
+    return DB.todos('sesiones').then(function (ss) {
+      return ss.filter(function (s) { return s.estado === 'finalizada' && s.persona === persona && s.ubicacion === ubicacion; })
+        .map(function (s) { return s.sector; });
+    });
+  }
+
+  function actualizarSectores() {
+    var sel = $('sel-sector'), desc = $('sector-desc');
+    var u = ubicacionActual();
+    var persona = $('sel-persona').value;
+    var previo = sel.value;
+    if (!u) {
+      llenarSelect(sel, [], '');
+      sel.disabled = true;
+      desc.hidden = true;
+      return Promise.resolve();
+    }
+    return finalizadasDe(persona, u.nombre).then(function (hechos) {
+      var disponibles = (u.sectores || []).filter(function (s) { return hechos.indexOf(s[0]) < 0; });
+      llenarSelect(sel, disponibles.map(function (s) { return { valor: s[0], texto: etiquetaSector(s[0], s[1]) }; }), previo);
+      sel.disabled = disponibles.length === 0;
+      if (!(u.sectores || []).length) { desc.textContent = 'Esta ubicación todavía no tiene sectores cargados.'; desc.hidden = false; }
+      else if (!disponibles.length) { desc.textContent = 'No quedan sectores disponibles para esta persona.'; desc.hidden = false; }
+      else mostrarDescSector();
+    });
+  }
+
+  function mostrarDescSector() {
+    var u = ubicacionActual(), cod = $('sel-sector').value, desc = $('sector-desc');
+    var s = u && (u.sectores || []).filter(function (x) { return x[0] === cod; })[0];
+    if (s && s[1]) { desc.textContent = s[1]; desc.hidden = false; }
+    else desc.hidden = true;
+  }
+
+  function refrescarListasVisibles() {
+    if (!$('p1').hidden) llenarPantalla1(true);
+  }
+
+  function llenarPantalla1(conservar) {
+    var p = conservar ? $('sel-persona').value : '';
+    var u = conservar ? $('sel-ubicacion').value : '';
+    var e = conservar ? $('sel-encargado').value : '';
+    llenarSelect($('sel-persona'), DATOS.nombres || [], p);
+    llenarSelect($('sel-ubicacion'), (DATOS.ubicaciones || []).map(function (x) { return x.nombre; }), u);
+    llenarSelect($('sel-encargado'), (DATOS.encargados && DATOS.encargados.length ? DATOS.encargados : DATOS.nombres) || [], e);
+    if (!conservar) llenarSelect($('sel-sector'), [], '');
+    return actualizarSectores();
+  }
+
+  function irPantalla1() {
+    SESION = null; REGISTROS = [];
+    $('p1-error').textContent = '';
+    ['sel-persona', 'sel-ubicacion', 'sel-sector', 'sel-encargado'].forEach(function (id) { $(id).classList.remove('err'); });
+    mostrar('p1');
+    return llenarPantalla1(false).then(renderFinalizados);
+  }
+
+  ['sel-persona', 'sel-ubicacion', 'sel-sector', 'sel-encargado'].forEach(function (id) {
+    $(id).addEventListener('change', function () {
+      var s = $(id);
+      s.classList.toggle('vacio', !s.value);
+      if (s.value) s.classList.remove('err');
+      if (id === 'sel-persona' || id === 'sel-ubicacion') actualizarSectores();
+      if (id === 'sel-sector') mostrarDescSector();
+    });
+  });
+
+  $('btn-continuar').addEventListener('click', function () {
+    var campos = [['sel-persona', 'Nombre'], ['sel-ubicacion', 'Ubicación'], ['sel-sector', 'Sector'], ['sel-encargado', 'Encargado del sector']];
+    var faltan = campos.filter(function (c) { return !$(c[0]).value; });
+    campos.forEach(function (c) { $(c[0]).classList.toggle('err', !$(c[0]).value); });
+    if (faltan.length) {
+      $('p1-error').textContent = 'Falta seleccionar: ' + faltan.map(function (c) { return c[1]; }).join(', ') + '.';
+      $(faltan[0][0]).focus();
+      return;
+    }
+    $('p1-error').textContent = '';
+    var u = ubicacionActual();
+    var cod = $('sel-sector').value;
+    var sec = (u.sectores || []).filter(function (x) { return x[0] === cod; })[0] || [cod, ''];
+    var s = {
+      id: nuevoIdSesion(),
+      persona: $('sel-persona').value,
+      ubicacion: u.nombre,
+      deposito: u.deposito || '',
+      sector: cod,
+      sectorDesc: sec[1] || '',
+      encargado: $('sel-encargado').value,
+      inicio: fechaHora(),
+      cierre: '',
+      estado: 'abierta',
+      seq: 0,
+      drive: null
+    };
+    DB.put('sesiones', s).then(function () { return DB.put('meta', s.id, 'sesionAbierta'); }).then(function () { abrirSesion(s); });
+  });
+
+  function renderFinalizados() {
+    return DB.todos('sesiones').then(function (ss) {
+      var fin = ss.filter(function (s) { return s.estado === 'finalizada'; })
+        .sort(function (a, b) { return (b.cierreTs || 0) - (a.cierreTs || 0); });
+      var ul = $('lista-finalizados');
+      $('finalizados').hidden = !fin.length;
+      var link = $('link-finalizados');
+      link.hidden = !fin.length;
+      link.textContent = 'Sectores finalizados en este teléfono (' + fin.length + ')';
+      ul.innerHTML = '';
+      fin.forEach(function (s) {
+        var li = document.createElement('li');
+        li.className = 'fin-item';
+        var estado;
+        if (s.drive && s.drive.estado === 'ok') {
+          estado = '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + (s.drive.url ? '<a href="' + esc(s.drive.url) + '" target="_blank" rel="noopener">Guardado en Drive</a>' : 'Guardado en Drive') + '</span>';
+        } else {
+          estado = '<span class="fin-estado pend">' + ICONOS.svg('alerta') + 'Pendiente de guardar en Drive</span>';
+        }
+        li.innerHTML =
+          '<div class="fin-titulo">' + esc(s.sector) + ' · ' + esc(s.ubicacion) + '</div>' +
+          '<div class="fin-dato">' + esc(s.persona) + ' · Encargado: ' + esc(s.encargado) + '</div>' +
+          '<div class="fin-dato">' + (s.lineas || 0) + ' líneas · ' + esc(s.cierre) + '</div>' + estado +
+          '<div class="fin-botones"></div>';
+        var bot = li.querySelector('.fin-botones');
+        if (!(s.drive && s.drive.estado === 'ok')) {
+          bot.appendChild(botonChico('Reintentar', 'nubeSubir', 'btn-marino', function () { subirFinal(s.id, true); }));
+        }
+        bot.appendChild(botonChico('Descargar Excel', 'descargar', 'btn-fantasma', function () { descargarExcel(s.id); }));
+        bot.appendChild(botonChico('Reabrir', 'reabrir', 'btn-fantasma', function () { reabrir(s.id); }));
+        ul.appendChild(li);
+      });
+    });
+  }
+  function botonChico(texto, icono, clase, fn) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn btn-chico ' + clase;
+    b.innerHTML = ICONOS.svg(icono) + '<span>' + esc(texto) + '</span>';
+    b.addEventListener('click', fn);
+    return b;
+  }
+
+  function reabrir(id) {
+    DB.get('sesiones', id).then(function (s) {
+      if (!s) return;
+      return confirmar('Reabrir sector ' + s.sector,
+        'Se podrá seguir cargando artículos en la misma sesión. Al volver a finalizar se actualiza el mismo archivo del Drive.',
+        'Reabrir', 'Cancelar').then(function (ok) {
+        if (!ok) return;
+        s.estado = 'abierta'; s.cierre = ''; s.cierreTs = 0;
+        return DB.put('sesiones', s).then(function () { return DB.put('meta', s.id, 'sesionAbierta'); }).then(function () { abrirSesion(s); });
+      });
+    });
+  }
+
+  /* ================= Pantalla 2 ================= */
+  function abrirSesion(s) {
+    SESION = s;
+    return DB.registrosDe(s.id).then(function (rs) {
+      REGISTROS = rs.sort(function (a, b) { return a.seq - b.seq; });
+      $('barra-sector').textContent = s.sector + ' · ' + s.ubicacion;
+      $('barra-personas').textContent = s.persona + ' · ' + s.encargado;
+      mostrar('p2');
+      limpiarForm();
+      renderRegistros();
+      $('obs-contador').textContent = '0/' + CFG.MAX_OBSERVACIONES;
+      $('f-obs').maxLength = CFG.MAX_OBSERVACIONES;
+      document.documentElement.style.setProperty('--pulsacion', CFG.PULSACION_LARGA_MS + 'ms');
+    });
+  }
+
+  $('barra-info').addEventListener('click', function () {
+    if (!SESION) return;
+    aviso('Sector ' + SESION.sector + ' · ' + SESION.ubicacion, SESION.sectorDesc || 'Sin descripción.');
+  });
+
+  /* ---- SKU y nombre (bidireccional) ---- */
+  var fSku = $('f-sku'), fNombre = $('f-nombre'), fCant = $('f-cant'), fVenc = $('f-venc'), fObs = $('f-obs');
+
+  fSku.addEventListener('input', function () {
+    form.skuAuto = false;
+    var k = normSku(fSku.value);
+    if (k && CATALOGO[k]) {
+      form.sel = k;
+      fNombre.value = CATALOGO[k].nombre;
+      form.nombreAuto = true;
+      cerrarSugerencias();
+    } else if (form.sel) {
+      form.sel = null;
+      if (form.nombreAuto) { fNombre.value = ''; form.nombreAuto = false; }
+    }
+    quitarError(fSku);
+  });
+  fSku.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (form.sel) { if (fCant.readOnly) fVenc.focus(); else fCant.focus(); }
+      else if (fSku.value.trim()) { mostrarError('No hay ningún artículo con ese SKU. Buscarlo por nombre.', fNombre); }
+      else fNombre.focus();
+    }
+  });
+  fSku.addEventListener('blur', function () { fSku.value = normSku(fSku.value); });
+
+  var sugActiva = -1;
+  function buscar(texto) {
+    var toks = normTexto(texto).split(' ').filter(Boolean);
+    if (!toks.length) return [];
+    var res = [];
+    for (var i = 0; i < INDICE.length && res.length < CFG.MAX_SUGERENCIAS; i++) {
+      var t = INDICE[i].t, ok = true;
+      for (var j = 0; j < toks.length; j++) { if (t.indexOf(toks[j]) < 0) { ok = false; break; } }
+      if (ok) res.push(INDICE[i]);
+    }
+    return res;
+  }
+  function mostrarSugerencias() {
+    var ul = $('sugerencias');
+    var v = fNombre.value;
+    if (normTexto(v).length < 2) { cerrarSugerencias(); return; }
+    var res = buscar(v);
+    sugActiva = -1;
+    if (!res.length) {
+      ul.innerHTML = '<li class="opcion-vacia">Sin coincidencias en el catálogo</li>';
+    } else {
+      ul.innerHTML = res.map(function (r, i) {
+        return '<li class="opcion" role="option" id="sug-' + i + '" data-sku="' + esc(r.k) + '" aria-selected="false">' +
+          '<span class="opcion-nombre">' + esc(r.nombre) + '</span><span class="opcion-sku">' + esc(r.k) + '</span></li>';
+      }).join('');
+    }
+    ul.hidden = false;
+    fNombre.setAttribute('aria-expanded', 'true');
+  }
+  function cerrarSugerencias() {
+    $('sugerencias').hidden = true;
+    fNombre.setAttribute('aria-expanded', 'false');
+    fNombre.removeAttribute('aria-activedescendant');
+  }
+  function elegirArticulo(k) {
+    var a = CATALOGO[k];
+    if (!a) return;
+    form.sel = k;
+    fSku.value = k; form.skuAuto = true;
+    fNombre.value = a.nombre; form.nombreAuto = false;
+    cerrarSugerencias();
+    quitarError(fSku); quitarError(fNombre);
+    if (fCant.readOnly) fVenc.focus(); else fCant.focus();
+  }
+  fNombre.addEventListener('input', function () {
+    form.nombreAuto = false;
+    if (form.sel && fNombre.value !== CATALOGO[form.sel].nombre) {
+      form.sel = null;
+      if (form.skuAuto) { fSku.value = ''; form.skuAuto = false; }
+    }
+    quitarError(fNombre);
+    mostrarSugerencias();
+  });
+  fNombre.addEventListener('focus', function () { if (!form.sel && fNombre.value) mostrarSugerencias(); });
+  fNombre.addEventListener('keydown', function (e) {
+    var ul = $('sugerencias');
+    var items = ul.querySelectorAll('.opcion');
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (ul.hidden || !items.length) return;
+      e.preventDefault();
+      sugActiva = (sugActiva + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items.forEach(function (it, i) { it.setAttribute('aria-selected', i === sugActiva ? 'true' : 'false'); });
+      fNombre.setAttribute('aria-activedescendant', 'sug-' + sugActiva);
+      items[sugActiva].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!ul.hidden && items.length) elegirArticulo(items[Math.max(sugActiva, 0)].getAttribute('data-sku'));
+      else if (form.sel) fCant.focus();
+    } else if (e.key === 'Escape') cerrarSugerencias();
+  });
+  // pointerdown + preventDefault: la sugerencia se elige antes de que el campo pierda el foco
+  $('sugerencias').addEventListener('pointerdown', function (e) { e.preventDefault(); });
+  $('sugerencias').addEventListener('click', function (e) {
+    var li = e.target.closest('.opcion');
+    if (li) elegirArticulo(li.getAttribute('data-sku'));
+  });
+
+  /* ---- Cantidad ---- */
+  fCant.addEventListener('input', function () {
+    var limpio = fCant.value.replace(/[^0-9]/g, '');
+    if (limpio !== fCant.value) fCant.value = limpio;
+    quitarError(fCant);
+  });
+
+  /* ---- Vencimiento / Nro. de serie (combo propio) ---- */
+  function esOpcionVenc(v) {
+    var t = String(v || '').trim().toLowerCase();
+    return opcionesVenc().filter(function (o) { return o.trim().toLowerCase() === t; })[0] || null;
+  }
+  function esSerie(v) { return String(v || '').trim() !== '' && !esOpcionVenc(v); }
+  function evaluarVenc() {
+    fVenc.classList.toggle('mono', esSerie(fVenc.value));
+    if (esSerie(fVenc.value)) {
+      fCant.value = '1';
+      fCant.readOnly = true;
+      $('cant-ayuda').hidden = false;
+      quitarError(fCant);
+    } else if (fCant.readOnly) {
+      fCant.readOnly = false;
+      $('cant-ayuda').hidden = true;
+    }
+  }
+  function abrirOpcionesVenc() {
+    var ul = $('opciones-venc');
+    var ops = opcionesVenc();
+    ul.innerHTML = ops.length
+      ? ops.map(function (o, i) {
+          var sel = esOpcionVenc(fVenc.value) === o;
+          return '<li class="opcion' + (sel ? ' activa' : '') + '" role="option" aria-selected="' + sel + '" data-i="' + i + '"><span class="opcion-nombre">' + esc(o) + '</span></li>';
+        }).join('')
+      : '<li class="opcion-vacia">No hay opciones cargadas en la hoja Vencimientos</li>';
+    ul.hidden = false;
+    $('btn-venc').setAttribute('aria-expanded', 'true');
+  }
+  function cerrarOpcionesVenc() {
+    $('opciones-venc').hidden = true;
+    $('btn-venc').setAttribute('aria-expanded', 'false');
+  }
+  $('btn-venc').addEventListener('pointerdown', function (e) { e.preventDefault(); });
+  $('btn-venc').addEventListener('click', function () {
+    if ($('opciones-venc').hidden) abrirOpcionesVenc(); else cerrarOpcionesVenc();
+  });
+  $('opciones-venc').addEventListener('pointerdown', function (e) { e.preventDefault(); });
+  $('opciones-venc').addEventListener('click', function (e) {
+    var li = e.target.closest('.opcion');
+    if (!li) return;
+    fVenc.value = opcionesVenc()[Number(li.getAttribute('data-i'))];
+    cerrarOpcionesVenc();
+    evaluarVenc();
+    fObs.focus({ preventScroll: true });
+  });
+  fVenc.addEventListener('input', function () { evaluarVenc(); if (!$('opciones-venc').hidden) cerrarOpcionesVenc(); });
+  fVenc.addEventListener('keydown', function (e) { if (e.key === 'Escape') cerrarOpcionesVenc(); });
+
+  document.addEventListener('pointerdown', function (e) {
+    if (!e.target.closest) return;
+    if (!e.target.closest('.campo-combo')) cerrarOpcionesVenc();
+    if (!e.target.closest('.campo-sugerencias')) cerrarSugerencias();
+  });
+
+  /* ---- Observaciones ---- */
+  fObs.addEventListener('input', function () {
+    $('obs-contador').textContent = fObs.value.length + '/' + CFG.MAX_OBSERVACIONES;
+  });
+
+  /* ---- Que el teclado no tape el campo activo ---- */
+  document.addEventListener('focusin', function (e) {
+    var el = e.target;
+    if (!el.classList || !el.classList.contains('control') || $('p2').hidden) return;
+    setTimeout(function () {
+      var r = el.getBoundingClientRect();
+      var alto = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      if (r.bottom > alto - 24 || r.top < 70) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 320);
+  });
+
+  /* ---- Errores de formulario ---- */
+  function mostrarError(texto, campo) {
+    $('form-error').textContent = texto;
+    if (campo) { campo.classList.add('err'); campo.focus(); }
+  }
+  function quitarError(campo) {
+    if (campo) campo.classList.remove('err');
+    $('form-error').textContent = '';
+  }
+
+  function limpiarForm() {
+    fSku.value = ''; fNombre.value = ''; fCant.value = ''; fVenc.value = ''; fObs.value = '';
+    fCant.readOnly = false; $('cant-ayuda').hidden = true;
+    form.sel = null; form.skuAuto = false; form.nombreAuto = false;
+    [fSku, fNombre, fCant, fVenc, fObs].forEach(function (c) { c.classList.remove('err'); });
+    $('form-error').textContent = '';
+    $('obs-contador').textContent = '0/' + CFG.MAX_OBSERVACIONES;
+    cerrarSugerencias(); cerrarOpcionesVenc();
+    salirEdicion();
+  }
+  function salirEdicion() {
+    form.editId = null;
+    $('aviso-edicion').hidden = true;
+    $('btn-guardar').textContent = 'Guardar artículo';
+    $('btn-cancelar-ed').hidden = true;
+  }
+  $('btn-limpiar').addEventListener('click', function () { limpiarForm(); fSku.focus(); });
+  $('btn-cancelar-ed').addEventListener('click', function () { limpiarForm(); fSku.focus(); });
+
+  /* ---- Guardar artículo ---- */
+  function claveDup(sku, venc) { return normSku(sku) + '|' + String(venc || '').trim().toLowerCase(); }
+
+  $('form-art').addEventListener('submit', function (e) {
+    e.preventDefault();
+    if (guardando || !SESION) return;
+    guardarArticulo();
+  });
+
+  function guardarArticulo() {
+    cerrarSugerencias(); cerrarOpcionesVenc();
+    [fSku, fNombre, fCant].forEach(function (c) { c.classList.remove('err'); });
+    var sku = normSku(fSku.value), nombre = fNombre.value.trim(), cantTxt = fCant.value.trim();
+    if (!sku) return mostrarError('Falta el SKU.', fSku);
+    if (!nombre) return mostrarError('Falta el nombre del producto.', fNombre);
+    if (!cantTxt) return mostrarError('Falta la cantidad.', fCant);
+    if (!form.sel || form.sel !== sku || !CATALOGO[sku] || CATALOGO[sku].nombre !== nombre) {
+      return mostrarError('Seleccionar un artículo de la lista.', fNombre);
+    }
+    var cant = Number(cantTxt);
+    if (!/^\d+$/.test(cantTxt) || cant < 1) return mostrarError('La cantidad debe ser un número entero mayor o igual a 1.', fCant);
+
+    var vencTxt = fVenc.value.trim();
+    var opcion = esOpcionVenc(vencTxt);
+    var venc = opcion || vencTxt;
+    var serie = esSerie(vencTxt);
+    if (serie) cant = 1;
+    var obs = fObs.value.trim().slice(0, CFG.MAX_OBSERVACIONES);
+    var k = claveDup(sku, venc);
+    var existente = REGISTROS.filter(function (r) { return r.id !== form.editId && claveDup(r.sku, r.venc) === k; })[0];
+
+    if (!existente) {
+      guardando = true;
+      var p = form.editId ? actualizarRegistro(form.editId, { sku: sku, nombre: CATALOGO[sku].nombre, cantidad: cant, venc: venc, obs: obs })
+        : agregarRegistro({ sku: sku, nombre: CATALOGO[sku].nombre, cantidad: cant, venc: venc, obs: obs });
+      return p.then(function (r) {
+        var edit = !!form.editId;
+        limpiarForm(); renderRegistros(r.id);
+        toast(edit ? 'Registro actualizado' : 'Artículo guardado', null, 1400);
+        fSku.focus();
+      }).finally(function () { guardando = false; });
+    }
+
+    if (serie) {
+      return aviso('Número de serie repetido', 'Este número de serie ya fue ingresado para este artículo.');
+    }
+    return abrirModal({
+      titulo: 'Artículo ya ingresado',
+      texto: 'Este artículo fue ingresado anteriormente, ¿desea sumar esta cantidad al artículo anterior?',
+      enFila: true,
+      botones: [{ texto: 'No', valor: false }, { texto: 'Sí', clase: 'btn-marino', valor: true }]
+    }).then(function (si) {
+      if (!si) { fCant.focus(); return; }
+      guardando = true;
+      existente.cantidad += cant;
+      existente.actualizado = fechaHora();
+      if (obs) existente.obs = (existente.obs ? existente.obs + ' / ' + obs : obs).slice(0, CFG.MAX_OBSERVACIONES);
+      var editId = form.editId;
+      return DB.put('registros', existente).then(function () {
+        if (!editId) return;
+        return DB.del('registros', editId).then(function () {
+          REGISTROS = REGISTROS.filter(function (r) { return r.id !== editId; });
+        });
+      }).then(function () {
+        limpiarForm(); renderRegistros(existente.id);
+        toast('Cantidad sumada: ahora ' + existente.cantidad, null, 1800);
+        fSku.focus();
+      }).finally(function () { guardando = false; });
+    });
+  }
+
+  function agregarRegistro(d) {
+    SESION.seq = (SESION.seq || 0) + 1;
+    var ahora = fechaHora();
+    var r = { id: SESION.id + '-' + SESION.seq, sesionId: SESION.id, seq: SESION.seq, sku: d.sku, nombre: d.nombre, cantidad: d.cantidad, venc: d.venc, obs: d.obs, creado: ahora, actualizado: ahora };
+    return DB.put('sesiones', SESION).then(function () { return DB.put('registros', r); }).then(function () { REGISTROS.push(r); return r; });
+  }
+  function actualizarRegistro(id, d) {
+    var r = REGISTROS.filter(function (x) { return x.id === id; })[0];
+    if (!r) return Promise.reject(new Error('registro'));
+    Object.assign(r, d, { actualizado: fechaHora() });
+    return DB.put('registros', r).then(function () { return r; });
+  }
+
+  /* ---- Lista de registros ---- */
+  function renderRegistros(resaltarId) {
+    var ul = $('lista-registros');
+    $('barra-cuenta').textContent = REGISTROS.length;
+    $('lista-titulo').textContent = 'Artículos cargados (' + REGISTROS.length + ')';
+    if (!REGISTROS.length) {
+      ul.innerHTML = '<li class="lista-vacia">Todavía no hay artículos cargados en este sector.</li>';
+      return;
+    }
+    var orden = REGISTROS.slice().sort(function (a, b) { return b.seq - a.seq; });
+    ul.innerHTML = orden.map(function (r) {
+      return '<li class="fila" tabindex="0" data-id="' + esc(r.id) + '">' +
+        '<div class="fila-nombre">' + esc(r.nombre) + '</div>' +
+        '<div class="fila-datos"><span class="mono">' + esc(r.sku) + '</span>' +
+        '<span>Cant.: <span class="fila-cant">' + r.cantidad + '</span></span>' +
+        (r.venc ? '<span class="mono-num">' + esc(r.venc) + '</span>' : '') +
+        (r.obs ? '<span class="fila-obs">' + esc(r.obs) + '</span>' : '') +
+        '</div></li>';
+    }).join('');
+    if (resaltarId) {
+      var li = ul.querySelector('[data-id="' + resaltarId + '"]');
+      if (li) { li.classList.add('resaltada'); li.scrollIntoView({ block: 'nearest' }); }
+    }
+  }
+
+  /* Pulsación larga sobre una fila */
+  (function () {
+    var ul = $('lista-registros');
+    var t = null, fila = null, x0 = 0, y0 = 0;
+    function cancelar() {
+      clearTimeout(t); t = null;
+      if (fila) fila.classList.remove('presionando');
+      fila = null;
+    }
+    ul.addEventListener('pointerdown', function (e) {
+      var li = e.target.closest('.fila');
+      if (!li || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      cancelar();
+      fila = li; x0 = e.clientX; y0 = e.clientY;
+      li.classList.add('presionando');
+      t = setTimeout(function () {
+        var id = li.getAttribute('data-id');
+        cancelar();
+        vibrar(35);
+        menuRegistro(id);
+      }, CFG.PULSACION_LARGA_MS);
+    });
+    ul.addEventListener('pointermove', function (e) {
+      if (t && (Math.abs(e.clientX - x0) > 10 || Math.abs(e.clientY - y0) > 10)) cancelar();
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (ev) { ul.addEventListener(ev, cancelar); });
+    ul.addEventListener('scroll', cancelar, { passive: true });
+    ul.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    ul.addEventListener('keydown', function (e) {
+      var li = e.target.closest('.fila');
+      if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); menuRegistro(li.getAttribute('data-id')); }
+    });
+  })();
+
+  function resumenHtml(r) {
+    return '<div class="resumen"><b>' + esc(r.nombre) + '</b>' +
+      '<span>SKU: <span class="mono">' + esc(r.sku) + '</span></span>' +
+      '<span>Cantidad: <span class="mono">' + r.cantidad + '</span></span>' +
+      (r.venc ? '<span>Vencimiento / Nro. de serie: ' + esc(r.venc) + '</span>' : '') +
+      (r.obs ? '<span>Observaciones: ' + esc(r.obs) + '</span>' : '') +
+      '<span class="texto-sec" style="text-align:left">Última modificación: ' + esc(r.actualizado) + '</span></div>';
+  }
+
+  function menuRegistro(id) {
+    var r = REGISTROS.filter(function (x) { return x.id === id; })[0];
+    if (!r) return;
+    abrirModal({
+      titulo: 'Registro',
+      html: resumenHtml(r),
+      botones: [
+        { texto: 'Editar', clase: 'btn-marino', icono: 'lapiz', valor: 'editar' },
+        { texto: 'Borrar', clase: 'btn-borrar', icono: 'x', alPulsar: function () { confirmarBorrado(r); } },
+        { texto: 'Cancelar', valor: null }
+      ]
+    }).then(function (v) { if (v === 'editar') editarRegistro(r); });
+  }
+
+  function confirmarBorrado(r) {
+    renderModal({
+      titulo: '¿Borrar este registro?',
+      html: resumenHtml(r),
+      enFila: true,
+      botones: [
+        { texto: 'No', valor: null },
+        { texto: 'Sí', clase: 'btn-borrar', alPulsar: function () {
+          DB.del('registros', r.id).then(function () {
+            REGISTROS = REGISTROS.filter(function (x) { return x.id !== r.id; });
+            if (form.editId === r.id) limpiarForm();
+            renderRegistros();
+            cerrarModal(null);
+            toast('Registro borrado', null, 1400);
+          });
+        } }
+      ]
+    });
+    setTimeout(function () { var b = $('modal-botones').querySelector('button'); if (b) b.focus(); }, 30);
+  }
+
+  function editarRegistro(r) {
+    limpiarForm();
+    form.editId = r.id;
+    form.sel = r.sku; form.skuAuto = false; form.nombreAuto = true;
+    fSku.value = r.sku;
+    fNombre.value = r.nombre;
+    fVenc.value = r.venc || '';
+    fCant.value = String(r.cantidad);
+    fObs.value = r.obs || '';
+    $('obs-contador').textContent = fObs.value.length + '/' + CFG.MAX_OBSERVACIONES;
+    evaluarVenc();
+    fCant.value = String(r.cantidad);
+    $('aviso-edicion').hidden = false;
+    $('btn-guardar').textContent = 'Guardar cambios';
+    $('btn-cancelar-ed').hidden = false;
+    $('form-art').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    setTimeout(function () { (fCant.readOnly ? fVenc : fCant).focus({ preventScroll: true }); }, 250);
+  }
+
+  /* ================= Planilla (filas comunes para Drive y Excel) ================= */
+  function filasPlanilla(s, regs, estado) {
+    var filas = [
+      [{ v: 'Persona', negrita: true }, s.persona],
+      [{ v: 'Ubicación', negrita: true }, s.ubicacion],
+      [{ v: 'Sector', negrita: true }, s.sector],
+      [{ v: 'Encargado', negrita: true }, s.encargado],
+      [{ v: 'Fecha de inicio', negrita: true }, s.inicio],
+      [{ v: 'Fecha de cierre', negrita: true }, estado === 'PARCIAL' ? '' : s.cierre],
+      [{ v: 'ID de sesión', negrita: true }, s.id],
+      [{ v: 'Estado', negrita: true }, estado],
+      [],
+      ['SKU', 'Nombre', 'Cantidad', 'Observaciones', 'Vencimiento/Nro. de Serie'].map(function (t) { return { v: t, negrita: true }; })
+    ];
+    regs.forEach(function (r) { filas.push([r.sku, r.nombre, { v: r.cantidad, tipo: 'n' }, r.obs || '', r.venc || '']); });
+    return filas;
+  }
+  function nombreBase(s) {
+    return limpiarNombreArchivo('inventario_' + s.ubicacion + '_' + s.sector + '_' + s.persona + '_' + s.id);
+  }
+
+  function descargarExcel(sesionId) {
+    return DB.get('sesiones', sesionId).then(function (s) {
+      return DB.registrosDe(sesionId).then(function (regs) {
+        regs.sort(function (a, b) { return a.seq - b.seq; });
+        var estado = s.estado === 'finalizada' ? 'FINALIZADA' : 'PARCIAL';
+        var blob = XLSX_MINI.libro('Inventario', filasPlanilla(s, regs, estado), { fijarFilas: 10, anchos: [16, 48, 11, 36, 28] });
+        var nombre = (estado === 'PARCIAL' ? 'PARCIAL_' : '') + nombreBase(s) + '.xlsx';
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url; a.download = nombre; a.rel = 'noopener';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+        toast('Excel descargado', null, 1800);
+      });
+    });
+  }
+
+  /* ================= Drive ================= */
+  function datosSesionParaDrive(s) {
+    return { id: s.id, persona: s.persona, ubicacion: s.ubicacion, sector: s.sector, encargado: s.encargado, inicio: s.inicio, cierre: s.cierre };
+  }
+  function subir(sesionId, estado) {
+    return DB.get('sesiones', sesionId).then(function (s) {
+      return DB.registrosDe(sesionId).then(function (regs) {
+        regs.sort(function (a, b) { return a.seq - b.seq; });
+        var lista = regs.map(function (r) { return { sku: r.sku, nombre: r.nombre, cantidad: r.cantidad, obs: r.obs || '', venc: r.venc || '' }; });
+        return API.guardar(CFG.api_url, CLAVE, datosSesionParaDrive(s), lista, estado).then(function (res) {
+          return DB.get('sesiones', sesionId).then(function (s2) {
+            s2.drive = { estado: estado === 'PARCIAL' ? 'parcial' : 'ok', url: res.url || '', carpeta: res.carpeta || '', fecha: fechaHora() };
+            if (estado !== 'PARCIAL') s2.lineas = regs.length;
+            return DB.put('sesiones', s2).then(function () { if (SESION && SESION.id === s2.id) SESION.drive = s2.drive; return res; });
+          });
+        });
+      });
+    });
+  }
+
+  function respaldoDrive() {
+    if (!REGISTROS.length) { aviso('Sin artículos', 'Todavía no hay artículos cargados para respaldar.'); return; }
+    modalEspera('Guardando respaldo...', 'Enviando los artículos cargados al Drive.');
+    subir(SESION.id, 'PARCIAL').then(function (res) {
+      cerrarModal(null);
+      toast('Respaldo guardado en el Drive (' + (res.carpeta || 'carpeta') + ')', null, 2600);
+    }).catch(function (e) {
+      cerrarModal(null);
+      aviso('No se pudo guardar el respaldo', API.mensaje(e) + ' Los artículos siguen guardados en este celular.');
+    });
+  }
+
+  function finalizar() {
+    if (!REGISTROS.length) { aviso('No se puede finalizar', 'No se puede finalizar un sector sin artículos cargados.'); return; }
+    confirmar('Finalizar inventario del sector ' + SESION.sector,
+      'Se guardará el inventario en el Drive y ya no se podrá cargar más en esta sesión.', 'Finalizar', 'Cancelar')
+      .then(function (ok) {
+        if (!ok) return;
+        var ahora = new Date();
+        SESION.estado = 'finalizada';
+        SESION.cierre = fechaHora(ahora);
+        SESION.cierreTs = ahora.getTime();
+        SESION.lineas = REGISTROS.length;
+        if (!SESION.drive || SESION.drive.estado !== 'ok') SESION.drive = { estado: 'pendiente' };
+        else SESION.drive.estado = 'pendiente';
+        var id = SESION.id;
+        return DB.put('sesiones', SESION).then(function () { return DB.del('meta', 'sesionAbierta'); })
+          .then(function () { return subirFinal(id, false); });
+      });
+  }
+
+  function subirFinal(id, desdeLista) {
+    modalEspera('Guardando en el Drive...', 'No cerrar la app.');
+    return subir(id, 'FINALIZADA').then(function (res) {
+      return abrirModal({
+        titulo: 'Inventario guardado',
+        html: '<p>El archivo quedó guardado en la carpeta <b>' + esc(res.carpeta || '') + '</b> del Drive.</p>',
+        botones: [{ texto: 'Aceptar', clase: 'btn-marino', valor: true }]
+      });
+    }).catch(function (e) {
+      return abrirModal({
+        titulo: 'No se pudo guardar en el Drive',
+        html: '<p>' + esc(API.mensaje(e)) + '</p><p>El inventario quedó guardado en este celular. Se puede reintentar ahora o más tarde desde "Sectores finalizados". También se puede descargar el Excel.</p>',
+        botones: [
+          { texto: 'Reintentar', clase: 'btn-marino', valor: 'reintentar' },
+          { texto: 'Descargar Excel', valor: 'excel' },
+          { texto: 'Cerrar', valor: null }
+        ]
+      }).then(function (v) {
+        if (v === 'reintentar') return subirFinal(id, desdeLista);
+        if (v === 'excel') return descargarExcel(id);
+      });
+    }).then(function () { return irPantalla1(); });
+  }
+
+  var reintentando = false;
+  function reintentarPendientes() {
+    if (reintentando || !CLAVE || !navigator.onLine) return;
+    reintentando = true;
+    DB.todos('sesiones').then(function (ss) {
+      var pend = ss.filter(function (s) { return s.estado === 'finalizada' && (!s.drive || s.drive.estado !== 'ok'); });
+      return pend.reduce(function (p, s) {
+        return p.then(function () { return subir(s.id, 'FINALIZADA').catch(function () {}); });
+      }, Promise.resolve()).then(function () { if (pend.length && !$('p1').hidden) renderFinalizados(); });
+    }).finally(function () { reintentando = false; });
+  }
+
+  /* ================= Menús ================= */
+  function actualizarListas() {
+    modalEspera('Actualizando...', 'Leyendo listas y catálogo del Drive.');
+    traerDatos().then(function () {
+      cerrarModal(null);
+      refrescarListasVisibles();
+      toast('Listas actualizadas (' + INDICE.length + ' artículos)', null, 2400);
+    }).catch(function (e) {
+      cerrarModal(null);
+      if (e.codigo === 'clave') { manejarErrorFondo(e); return; }
+      aviso('No se pudieron actualizar', API.mensaje(e) + ' Se siguen usando las listas guardadas en el celular.');
+    });
+  }
+
+  function informacion() {
+    var filas = [
+      ['Versión de la app', CFG.version],
+      ['Listas y catálogo', DATOS && DATOS.generado ? DATOS.generado : '—'],
+      ['Artículos en catálogo', String(INDICE.length)],
+      ['ID de sesión', SESION ? SESION.id : '—'],
+      ['Apps Script', CFG.api_url ? 'Configurado' : 'Sin configurar']
+    ];
+    abrirModal({
+      titulo: 'Información',
+      html: '<dl class="info-tabla">' + filas.map(function (f) { return '<dt>' + esc(f[0]) + '</dt><dd' + (f[0] === 'ID de sesión' ? ' class="mono"' : '') + '>' + esc(f[1]) + '</dd>'; }).join('') + '</dl>',
+      botones: [{ texto: 'Cerrar', clase: 'btn-marino', valor: null }]
+    });
+  }
+
+  function cambiarClave() {
+    confirmar('Cambiar clave', 'Se va a pedir la clave del inventario de nuevo en este celular. Lo cargado no se pierde.', 'Cambiar', 'Cancelar')
+      .then(function (ok) {
+        if (!ok) return;
+        CLAVE = '';
+        DB.del('meta', 'clave').then(function () { pantallaClave(); });
+      });
+  }
+
+  $('btn-menu-p1').addEventListener('click', function () {
+    abrirMenu([
+      { tema: true },
+      { sep: true },
+      { texto: 'Actualizar listas y catálogo', icono: 'actualizar', fn: actualizarListas },
+      { texto: 'Cambiar clave', icono: 'llave', fn: cambiarClave },
+      { texto: 'Información', icono: 'info', fn: informacion }
+    ], $('btn-menu-p1'));
+  });
+  $('btn-menu-p2').addEventListener('click', function () {
+    abrirMenu([
+      { texto: 'Finalizar inventario del sector', icono: 'bandera', fn: finalizar },
+      { texto: 'Guardar respaldo en el Drive', icono: 'nubeSubir', fn: respaldoDrive },
+      { texto: 'Descargar respaldo en Excel', icono: 'descargar', fn: function () { descargarExcel(SESION.id); } },
+      { sep: true },
+      { tema: true },
+      { sep: true },
+      { texto: 'Actualizar listas y catálogo', icono: 'actualizar', fn: actualizarListas },
+      { texto: 'Información', icono: 'info', fn: informacion }
+    ], $('btn-menu-p2'));
+  });
+
+  /* ================= Service worker ================= */
+  function registrarSW() {
+    if (!('serviceWorker' in navigator) || !window.isSecureContext) return;
+    var recargando = false, pidioActualizar = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      // Solo se recarga cuando la persona tocó "Actualizar" (no en la primera instalación)
+      if (recargando || !pidioActualizar) return;
+      recargando = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      function avisar(w) {
+        toast('Hay una versión nueva de la app', { texto: 'Actualizar', fn: function () { pidioActualizar = true; w.postMessage('activar'); } }, 0);
+      }
+      if (reg.waiting && navigator.serviceWorker.controller) avisar(reg.waiting);
+      reg.addEventListener('updatefound', function () {
+        var w = reg.installing;
+        if (!w) return;
+        w.addEventListener('statechange', function () {
+          if (w.state === 'installed' && navigator.serviceWorker.controller) avisar(w);
+        });
+      });
+      setInterval(function () { reg.update().catch(function () {}); }, 30 * 60 * 1000);
+    }).catch(function () {});
+  }
+
+  arrancar();
+})();

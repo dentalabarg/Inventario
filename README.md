@@ -1,0 +1,121 @@
+# Inventario 2026 · Dentalab
+
+App web para celulares (PWA) con la que cada equipo carga el inventario físico de un sector.
+Al finalizar, la app crea una planilla de Google en el Drive, en la carpeta del depósito que corresponde.
+
+- **App:** https://dentalabarg.github.io/inventario/
+- **Datos de entrada:** archivo "Datos" en *Gestion > Inventario > Diciembre 2026* (lo completa la empresa; la app solo lo lee).
+- **Archivos que genera:** una planilla por sesión en *Depósito 1* (Local 2085 y Local 2087) o *Depósito Central* (Dep Central y Subsuelo Dep Central).
+- La consolidación de las planillas la hace la empresa a mano. La app no consolida.
+
+## Cómo funciona
+
+```
+Celular (app en GitHub Pages)  ──►  Apps Script (con clave)  ──►  Drive
+  · guarda todo en el celular         · lee "Datos"                  · Datos (solo lectura)
+    (IndexedDB) y funciona sin        · crea / actualiza la          · Depósito 1 / Depósito Central
+    conexión una vez abierta            planilla de cada sesión
+```
+
+- El código del repositorio no tiene datos sensibles: artículos, nombres y archivos pasan por el Apps Script, que pide la **clave del inventario**.
+- La clave se guarda en el Apps Script (Propiedades de la secuencia de comandos → `CLAVE`), nunca en este repositorio.
+- Cada celular pide la clave una sola vez. También se puede configurar con un link: `https://dentalabarg.github.io/inventario/#clave=LA_CLAVE` (la app la guarda y la borra de la barra de direcciones).
+- Hay **un solo archivo por sesión**: el respaldo parcial y la versión final escriben sobre el mismo archivo (se busca por el ID de sesión). Reabrir un sector y volver a finalizar actualiza ese mismo archivo.
+- Si al finalizar no hay conexión, la sesión queda "Pendiente de guardar en Drive" y se reintenta sola al volver la conexión (o con el botón "Reintentar").
+- Como copia de emergencia, cada sesión se puede descargar como Excel en el celular.
+
+## Puesta en marcha (una sola vez)
+
+### 1. Crear el Apps Script
+
+Hacerlo con una cuenta de Google que tenga acceso de **Editor** a la carpeta *Inventario* del Drive (los archivos se crean con esa cuenta).
+
+1. Entrar a https://script.google.com y tocar **Nuevo proyecto**. Ponerle de nombre *Inventario 2026*.
+2. Borrar lo que aparece en el editor y pegar todo el contenido de [`apps-script/Codigo.gs`](apps-script/Codigo.gs). Guardar (ícono de disquete).
+3. Ir a **Configuración del proyecto** (engranaje, a la izquierda) → **Propiedades de la secuencia de comandos** → **Agregar propiedad**:
+   - Propiedad: `CLAVE`
+   - Valor: la clave que se elija para el inventario
+   - **Guardar propiedades de la secuencia de comandos**
+4. Volver al **Editor**, elegir la función `probar` en la lista de arriba y tocar **Ejecutar**.
+   - Google pide permisos: **Revisar permisos** → elegir la cuenta → **Configuración avanzada** → **Ir a Inventario 2026 (no seguro)** → **Permitir**.
+   - En el registro de ejecución tiene que aparecer la cantidad de artículos, las ubicaciones con su carpeta y "Clave configurada: sí".
+5. **Implementar** → **Nueva implementación** → engranaje junto a "Seleccionar tipo" → **Aplicación web**:
+   - Descripción: *Inventario 2026*
+   - Ejecutar como: **Yo**
+   - Quién tiene acceso: **Cualquier persona**
+   - **Implementar** y copiar la **URL de la aplicación web** (termina en `/exec`).
+
+### 2. Conectar la app con el Apps Script
+
+En este repositorio, editar [`config.json`](config.json) y pegar la URL en `api_url`:
+
+```json
+"api_url": "https://script.google.com/macros/s/XXXXXXXX/exec"
+```
+
+### 3. Publicar en GitHub Pages
+
+Repositorio → **Settings** → **Pages** → Source: *Deploy from a branch* → Branch: `main` / `(root)` → **Save**.
+A los pocos minutos queda en https://dentalabarg.github.io/inventario/.
+
+## Mantenimiento
+
+**Cambiar listas, sectores o artículos:** editar el archivo "Datos". En la app: menú → *Actualizar listas y catálogo* (también se actualiza sola cada vez que se abre con conexión).
+
+**Agregar una ubicación nueva:** crear la hoja en "Datos" (columna A: código del sector, columna B: descripción) y agregarla en `UBICACIONES` dentro del Apps Script, indicando a qué carpeta va. Si no se agrega, sus archivos se guardan en la carpeta *Diciembre 2026*. Las hojas ocultas no se muestran como ubicación.
+
+**Cambiar el Apps Script:** después de editar el código, **Implementar** → **Gestionar implementaciones** → lápiz → Versión: *Nueva versión* → **Implementar**. La URL no cambia.
+
+**Cambiar la clave:** editar la propiedad `CLAVE` en el Apps Script. Los celulares van a pedir la clave nueva.
+
+**Publicar una versión nueva de la app:** subir el número en `VERSION` de `sw.js` y en `version` de `config.json`. Los celulares muestran "Hay una versión nueva de la app" con el botón *Actualizar*.
+
+## Hojas del archivo "Datos"
+
+| Hoja | Contenido |
+|---|---|
+| Articulos | Columna A: SKU · Columna B: Nombre (la primera fila puede ser el encabezado) |
+| Nombres | Columna A: personas que inventarían |
+| Encargados | Columna A: encargados de sector (si está vacía se usa "Nombres") |
+| Vencimientos | Columna A: opciones del campo Vencimiento. Las filas que empiezan con "(" son aclaraciones y no se muestran |
+| Cualquier otra hoja | Es una ubicación. Columna A: código del sector · Columna B: descripción |
+
+## Planilla que genera cada sesión
+
+Hoja **Inventario**, con posiciones fijas para poder consolidar con un script:
+
+| Fila | A | B |
+|---|---|---|
+| 1 | Persona | valor |
+| 2 | Ubicación | valor |
+| 3 | Sector | código del sector |
+| 4 | Encargado | valor |
+| 5 | Fecha de inicio | DD-MM-AAAA HH:MM |
+| 6 | Fecha de cierre | DD-MM-AAAA HH:MM (vacía si es PARCIAL) |
+| 7 | ID de sesión | AAAAMMDD-HHMM-xxxxxx |
+| 8 | Estado | FINALIZADA o PARCIAL |
+| 9 | (vacía) | |
+| 10 | SKU · Nombre · Cantidad · Observaciones · Vencimiento/Nro. de Serie | |
+| 11+ | un registro por fila, en orden de carga | |
+
+Nombre del archivo: `inventario_<Ubicación>_<Sector>_<Persona>_<ID>` (sin tildes ni espacios). Los respaldos parciales llevan el prefijo `PARCIAL_`.
+
+## Archivos
+
+| Archivo | Qué es |
+|---|---|
+| `index.html`, `css/`, `js/` | La app |
+| `js/app.js` | Pantallas, reglas de carga, sesiones |
+| `js/db.js` | Almacenamiento en el celular (IndexedDB) |
+| `js/api.js` | Comunicación con el Apps Script |
+| `js/xlsx.js` | Generador de Excel sin librerías (copia de emergencia) |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Instalación en la pantalla de inicio y uso sin conexión |
+| `config.json` | URL del Apps Script y constantes (pulsación larga, largo de observaciones, sugerencias) |
+| `apps-script/Codigo.gs` | Código del Apps Script |
+| `GUIA-DE-USO.md` | Guía de una página para quienes inventarían |
+
+## Pruebas realizadas
+
+Con Chrome automatizado (Playwright) en 360×800, 390×844, 412×915, 428×926 y 768×1024, en tema claro y oscuro, con un Apps Script simulado: clave, selectores, carga por SKU y por nombre, duplicados (sumar, "No", número de serie repetido), validaciones, editar y borrar con pulsación larga, recarga a mitad de sesión, respaldo, finalizar con el Drive caído y reintento, Excel verificado con openpyxl, sector finalizado oculto para esa persona, reabrir, tema recordado, uso sin conexión, sin errores de consola y sin desborde horizontal.
+
+**No probado:** iPhone (Safari) y Android reales, y el Apps Script real contra el Drive (se probó con un Drive simulado).
