@@ -10,7 +10,7 @@ Ingresar la **clave del inventario** que da el encargado (o abrir el link que se
 1. Elegir **Nombre** (se pueden marcar varias personas), **Ubicación**, **Sector** y **Encargado del sector**.
 2. Leer la descripción del sector: indica qué incluye y qué no.
 3. Tocar **Continuar** (hace falta conexión en este paso).
-   - Si otra persona está controlando ese sector, la app avisa y no deja empezar.
+   - Si otra persona está controlando ese sector, la app avisa y no deja empezar. Con **Ver lo cargado** se puede mirar la lista de lo que lleva, sin modificar nada.
    - Si el sector ya se controló, la app pregunta si se quiere hacer un nuevo control (2.°, 3.°...).
 
 ## 3. Cargar artículos
@@ -36,6 +36,9 @@ La planilla se guarda sola en el Drive. Esperar el mensaje **"Inventario guardad
 - Si se cierra la app o se apaga el celular a mitad del sector, al volver a abrirla sigue donde estaba.
 - Para salir del sector sin terminarlo: menú ☰ → **Volver a la pantalla principal**. Se retoma desde "Sectores en este teléfono" → **Continuar**.
 - Si se suma alguien a ayudar: menú ☰ → **Agregar o quitar personas**.
+- Las filas en color **ámbar** todavía no llegaron al Drive (se envían solas cuando hay conexión).
+- Si el administrador cierra o elimina el sector, la app avisa y deja de cargar.
+- Para **reabrir** un sector finalizado hace falta la clave de administrador.
 - Si un sector en curso no se va a hacer: en la pantalla principal, **x** de su tarjeta → **Eliminar** (borra también su archivo del Drive).
 - Para guardar una copia en el Drive sin terminar: menú ☰ → **Guardar respaldo en el Drive**.
 

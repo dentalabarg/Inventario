@@ -39,6 +39,11 @@ var API = (function () {
     if (c === 'red') return 'No hay conexión o el servidor no respondió.';
     if (c === 'sin_url') return 'La app todavía no tiene configurada la dirección del Apps Script.';
     if (c === 'sin_clave_configurada') return 'Falta configurar la clave en el Apps Script.';
+    if (c === 'clave_admin') return 'Clave de administrador incorrecta.';
+    if (c === 'sin_clave_admin') return 'Falta configurar la clave de administrador (CLAVE_ADMIN) en el Apps Script.';
+    if (c === 'cerrado') return 'El administrador cerró este sector.';
+    if (c === 'eliminado') return 'El administrador eliminó este sector.';
+    if (c === 'no_existe') return 'Ese sector ya no existe en el registro.';
     if (c === 'respuesta') return 'El Apps Script respondió algo inesperado. Revisar que esté publicado con acceso para "Cualquier persona".';
     if (c && c.indexOf('http_') === 0) return 'El servidor respondió con un error (' + c.slice(5) + ').';
     return 'Error del servidor' + (e && e.detalle ? ': ' + e.detalle : '.');
@@ -49,7 +54,11 @@ var API = (function () {
     datos: function (url, clave) { return llamar(url, { accion: 'datos', clave: clave }); },
     estado: function (url, clave) { return llamar(url, { accion: 'estado', clave: clave }); },
     iniciar: function (url, clave, sesion, confirmar) { return llamar(url, { accion: 'iniciar', clave: clave, sesion: sesion, confirmar: !!confirmar }); },
-    reabrir: function (url, clave, id) { return llamar(url, { accion: 'reabrir', clave: clave, id: id }); },
+    reabrir: function (url, clave, id, claveAdmin) { return llamar(url, { accion: 'reabrir', clave: clave, id: id, claveAdmin: claveAdmin }); },
+    ver: function (url, clave, id) { return llamar(url, { accion: 'ver', clave: clave, id: id }); },
+    admin: function (url, clave, claveAdmin) { return llamar(url, { accion: 'admin', clave: clave, claveAdmin: claveAdmin }); },
+    cerrar: function (url, clave, id, claveAdmin) { return llamar(url, { accion: 'cerrar', clave: clave, id: id, claveAdmin: claveAdmin }); },
+    eliminarAdmin: function (url, clave, id, claveAdmin) { return llamar(url, { accion: 'eliminar_admin', clave: clave, id: id, claveAdmin: claveAdmin }); },
     eliminar: function (url, clave, id) { return llamar(url, { accion: 'eliminar', clave: clave, id: id }); },
     guardar: function (url, clave, sesion, registros, estado) {
       return llamar(url, { accion: 'guardar', clave: clave, sesion: sesion, registros: registros, estado: estado });

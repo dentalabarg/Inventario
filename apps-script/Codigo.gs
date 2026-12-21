@@ -8,8 +8,9 @@
  *    una por sesión, con el prefijo S_), para que no se controle dos veces a la vez el mismo sector
  *    y para numerar el 2.º, 3.º... control
  *
- * La CLAVE no va en este código: se guarda en Configuración del proyecto > Propiedades de la secuencia
- * de comandos, con el nombre CLAVE.
+ * Las claves no van en este código: se guardan en Configuración del proyecto > Propiedades de script:
+ *  - CLAVE: la del inventario (la que usa cada celular)
+ *  - CLAVE_ADMIN: la de administrador (reabrir un sector finalizado y panel de administrador)
  */
 
 // ---------- Configuración ----------
@@ -48,11 +49,21 @@ function doPost(e) {
 
     if (p.accion === 'ping') return json_({ ok: true });
     if (p.accion === 'datos') return json_(leerDatos_());
-    if (p.accion === 'estado') return json_({ ok: true, sesiones: leerRegistro_() });
+    if (p.accion === 'estado') return json_({ ok: true, sesiones: leerRegistro_(), eliminadas: leerEliminadas_() });
     if (p.accion === 'iniciar') return json_(conLock_(function () { return iniciar_(p); }));
     if (p.accion === 'guardar') return json_(guardar_(p));
-    if (p.accion === 'reabrir') return json_(conLock_(function () { return reabrir_(p); }));
+    if (p.accion === 'ver') return json_(ver_(p));
     if (p.accion === 'eliminar') return json_(conLock_(function () { return eliminar_(p); }));
+
+    // Acciones que piden la clave de administrador
+    var errAdmin = verificarAdmin_(p);
+    if (p.accion === 'admin' || p.accion === 'reabrir' || p.accion === 'cerrar' || p.accion === 'eliminar_admin') {
+      if (errAdmin) return json_({ ok: false, error: errAdmin });
+    }
+    if (p.accion === 'admin') return json_({ ok: true, sesiones: leerRegistro_() });
+    if (p.accion === 'reabrir') return json_(conLock_(function () { return reabrir_(p); }));
+    if (p.accion === 'cerrar') return json_(conLock_(function () { return cerrar_(p); }));
+    if (p.accion === 'eliminar_admin') return json_(conLock_(function () { return eliminar_(p); }));
     return json_({ ok: false, error: 'accion' });
   } catch (err) {
     return json_({ ok: false, error: 'interno', detalle: String((err && err.message) || err) });
@@ -137,6 +148,19 @@ function conLock_(fn) {
   try { return fn(); } finally { lock.releaseLock(); }
 }
 
+function verificarAdmin_(p) {
+  var c = PropertiesService.getScriptProperties().getProperty('CLAVE_ADMIN');
+  if (!c) return 'sin_clave_admin';
+  if (String(p.claveAdmin || '') !== c) return 'clave_admin';
+  return '';
+}
+function ahora_() { return new Date().toISOString(); }
+function fechaHora_() { return Utilities.formatDate(new Date(), ZONA, 'dd-MM-yyyy HH:mm'); }
+function leerEliminadas_() {
+  return Object.keys(PropertiesService.getScriptProperties().getProperties())
+    .filter(function (k) { return k.indexOf('D_') === 0; }).map(function (k) { return k.slice(2); });
+}
+
 function leerRegistro_() {
   var props = PropertiesService.getScriptProperties().getProperties();
   return Object.keys(props).filter(function (k) { return k.indexOf('S_') === 0; }).map(function (k) {
@@ -171,12 +195,12 @@ function iniciar_(p) {
   if (!idValido_(s.id)) return { ok: false, error: 'sesion' };
   var otras = delMismoSector_(s);
   var abierta = enCurso_(otras);
-  if (abierta) return { ok: false, error: 'en_curso', personas: abierta.personas, inicio: abierta.inicio };
+  if (abierta) return { ok: false, error: 'en_curso', id: abierta.id, personas: abierta.personas, inicio: abierta.inicio };
   var hechos = otras.filter(function (r) { return r.estado === 'FINALIZADA'; }).length;
   if (hechos > 0 && !p.confirmar) return { ok: false, error: 'ya_controlado', controles: hechos };
   var control = siguienteControl_(otras);
   var r = { id: s.id, ubicacion: s.ubicacion, sector: s.sector, personas: personasDe_(s), encargado: s.encargado || '',
-            inicio: s.inicio || '', control: control, estado: 'EN CURSO', archivo: '' };
+            inicio: s.inicio || '', control: control, estado: 'EN CURSO', archivo: '', filas: 0, actualizado: ahora_() };
   var res = escribirPlanilla_(r, s, [], 'PARCIAL');
   r.archivo = res.archivoId;
   escribirSesion_(r);
@@ -189,30 +213,88 @@ function guardar_(p) {
   var s = p.sesion || {};
   if (!idValido_(s.id)) return { ok: false, error: 'sesion' };
   var estado = p.estado === 'PARCIAL' ? 'PARCIAL' : 'FINALIZADA';
+  var regs = p.registros || [];
   var r = conLock_(function () {
     var x = leerSesion_(s.id);
+    if (!x && PropertiesService.getScriptProperties().getProperty('D_' + s.id)) return { error: 'eliminado' };
+    if (x && x.estado === 'FINALIZADA' && x.cerradoAdmin) return { error: 'cerrado', cierre: x.cierre || '' };
     if (!x) {   // sesión empezada antes de este registro: se agrega con el control que le toca
       x = { id: s.id, ubicacion: s.ubicacion, sector: s.sector, inicio: s.inicio || '', control: Number(s.control) || siguienteControl_(delMismoSector_(s)), archivo: '' };
     }
     x.personas = personasDe_(s);
     x.encargado = s.encargado || '';
     x.estado = estado === 'PARCIAL' ? 'EN CURSO' : 'FINALIZADA';
+    if (estado !== 'PARCIAL') x.cierre = s.cierre || fechaHora_();
+    x.filas = regs.length;
+    x.actualizado = ahora_();
     escribirSesion_(x);
     return x;
   });
-  var res = escribirPlanilla_(r, s, p.registros || [], estado);
+  if (r.error) return { ok: false, error: r.error, cierre: r.cierre || '' };
+  var res = escribirPlanilla_(r, s, regs, estado);
   if (r.archivo !== res.archivoId) {
     conLock_(function () { var x = leerSesion_(s.id) || r; x.archivo = res.archivoId; escribirSesion_(x); });
   }
-  return { ok: true, url: res.url, nombre: res.nombre, carpeta: res.carpeta, control: r.control, filas: (p.registros || []).length };
+  return { ok: true, url: res.url, nombre: res.nombre, carpeta: res.carpeta, control: r.control, filas: regs.length };
+}
+
+/* Cierre por el administrador (por ejemplo, si quien lo cargaba no vino). El celular que lo tenía abierto
+   recibe "cerrado" en su próximo guardado y deja de cargar. */
+function cerrar_(p) {
+  var r = leerSesion_(p.id);
+  if (!r) return { ok: false, error: 'no_existe' };
+  if (r.estado === 'FINALIZADA') return { ok: true, yaCerrado: true };
+  r.estado = 'FINALIZADA';
+  r.cerradoAdmin = true;
+  r.cierre = fechaHora_();
+  r.actualizado = ahora_();
+  escribirSesion_(r);
+  var ss = abrirArchivo_(r);
+  if (ss) {
+    var hoja = ss.getSheets()[0];
+    hoja.getRange(7, 2).setValue(r.cierre);
+    hoja.getRange(9, 2).setValue('FINALIZADA');
+    hoja.getRange(9, 3).setValue('Cerrado por el administrador');
+    ss.rename(ss.getName().replace(/^PARCIAL_/, ''));
+  }
+  return { ok: true };
+}
+
+/* Ver un sector (solo lectura): lo que tiene su planilla del Drive */
+function ver_(p) {
+  var r = leerSesion_(p.id);
+  if (!r) return { ok: false, error: 'no_existe' };
+  var filas = [];
+  var ss = abrirArchivo_(r);
+  if (ss) {
+    var hoja = ss.getSheets()[0];
+    var n = hoja.getLastRow() - 11;
+    if (n > 0) {
+      filas = hoja.getRange(12, 1, n, 6).getDisplayValues().filter(function (f) { return String(f[0]).trim(); }).map(function (f) {
+        return { sku: f[0], nombre: f[1], cantidad: Number(f[2]) || 0, obs: f[3], venc: f[4], serie: f[5] };
+      });
+    }
+  }
+  return { ok: true, sesion: r, filas: filas };
+}
+
+function abrirArchivo_(r) {
+  try {
+    if (r.archivo && !DriveApp.getFileById(r.archivo).isTrashed()) return SpreadsheetApp.openById(r.archivo);
+  } catch (e) { /* sigue buscando */ }
+  var it = carpetaDe_(r.ubicacion).searchFiles("title contains '" + r.id + "' and trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet'");
+  return it.hasNext() ? SpreadsheetApp.openById(it.next().getId()) : null;
 }
 
 function reabrir_(p) {
   var r = leerSesion_(p.id);
   if (!r) return { ok: true };   // sesión vieja sin registro
   var abierta = enCurso_(delMismoSector_(r));
-  if (abierta) return { ok: false, error: 'en_curso', personas: abierta.personas, inicio: abierta.inicio };
+  if (abierta) return { ok: false, error: 'en_curso', id: abierta.id, personas: abierta.personas, inicio: abierta.inicio };
   r.estado = 'EN CURSO';
+  r.cerradoAdmin = false;
+  r.cierre = '';
+  r.actualizado = ahora_();
   escribirSesion_(r);
   return { ok: true };
 }
@@ -229,6 +311,8 @@ function eliminar_(p) {
   }
   if (archivo) archivo.setTrashed(true);
   PropertiesService.getScriptProperties().deleteProperty('S_' + p.id);
+  // marca para que el celular que lo tenía abierto se entere y no lo vuelva a crear
+  PropertiesService.getScriptProperties().setProperty('D_' + p.id, ahora_());
   return { ok: true, archivoBorrado: !!archivo };
 }
 
@@ -281,26 +365,27 @@ function escribirPlanilla_(r, s, regs, estado) {
     ['Estado', estado]
   ];
   hoja.getRange(1, 1, cab.length, 2).setNumberFormat('@').setValues(cab);
-  hoja.getRange(11, 1, 1, 5).setValues([['SKU', 'Nombre', 'Cantidad', 'Observaciones', 'Vencimiento/Nro. de Serie']]);
+  hoja.getRange(11, 1, 1, 6).setValues([['SKU', 'Nombre', 'Cantidad', 'Observaciones', 'Vencimiento', 'Nro. de serie']]);
 
   if (regs.length) {
     var filas = regs.map(function (x) {
-      return [String(x.sku || ''), String(x.nombre || ''), Number(x.cantidad) || 0, String(x.obs || ''), String(x.venc || '')];
+      return [String(x.sku || ''), String(x.nombre || ''), Number(x.cantidad) || 0, String(x.obs || ''), String(x.venc || ''), String(x.serie || '')];
     });
     hoja.getRange(12, 1, filas.length, 2).setNumberFormat('@');   // SKU como texto (conserva ceros)
     hoja.getRange(12, 3, filas.length, 1).setNumberFormat('0');
-    hoja.getRange(12, 4, filas.length, 2).setNumberFormat('@');
-    hoja.getRange(12, 1, filas.length, 5).setValues(filas);
+    hoja.getRange(12, 4, filas.length, 3).setNumberFormat('@');
+    hoja.getRange(12, 1, filas.length, 6).setValues(filas);
   }
 
   hoja.getRange(1, 1, cab.length, 1).setFontWeight('bold');
-  hoja.getRange(11, 1, 1, 5).setFontWeight('bold');
+  hoja.getRange(11, 1, 1, 6).setFontWeight('bold');
   hoja.setFrozenRows(11);
   hoja.setColumnWidth(1, 130);
   hoja.setColumnWidth(2, 380);
   hoja.setColumnWidth(3, 80);
   hoja.setColumnWidth(4, 260);
   hoja.setColumnWidth(5, 220);
+  hoja.setColumnWidth(6, 180);
   SpreadsheetApp.flush();
 
   return { archivoId: ss.getId(), url: ss.getUrl(), nombre: nombre, carpeta: deposito || 'Diciembre 2026' };
@@ -317,7 +402,8 @@ function probar() {
     Logger.log(u.nombre + ' → ' + (u.deposito || 'SIN CARPETA ASIGNADA') + ' · ' + u.sectores.length + ' sectores');
   });
   Object.keys(CARPETAS).forEach(function (k) { Logger.log(k + ': ' + DriveApp.getFolderById(CARPETAS[k]).getName()); });
-  Logger.log('Clave configurada: ' + (PropertiesService.getScriptProperties().getProperty('CLAVE') ? 'sí' : 'NO'));
+  Logger.log('Clave configurada: ' + (PropertiesService.getScriptProperties().getProperty('CLAVE') ? 'sí' : 'NO') +
+    ' · Clave de administrador configurada: ' + (PropertiesService.getScriptProperties().getProperty('CLAVE_ADMIN') ? 'sí' : 'NO'));
   var reg = leerRegistro_();
   Logger.log('Sesiones registradas: ' + reg.length + ' · en curso: ' + reg.filter(function (r) { return r.estado === 'EN CURSO'; }).length);
 }
@@ -325,6 +411,6 @@ function probar() {
 // Borra el registro de sesiones (por ejemplo, después de las pruebas). No borra archivos del Drive.
 function borrarRegistroDePruebas() {
   var pr = PropertiesService.getScriptProperties();
-  Object.keys(pr.getProperties()).forEach(function (k) { if (k.indexOf('S_') === 0) pr.deleteProperty(k); });
+  Object.keys(pr.getProperties()).forEach(function (k) { if (k.indexOf('S_') === 0 || k.indexOf('D_') === 0) pr.deleteProperty(k); });
   Logger.log('Registro de sesiones borrado.');
 }

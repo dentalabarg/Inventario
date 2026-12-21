@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.3.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.4.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var CATALOGO = {};           // SKU normalizado -> {sku, nombre}
@@ -63,7 +63,7 @@
   }
 
   function mostrar(id) {
-    ['cargando', 'p-clave', 'p1', 'p2'].forEach(function (p) { $(p).hidden = p !== id; });
+    ['cargando', 'p-clave', 'p1', 'p2', 'p-ver', 'p-admin'].forEach(function (p) { $(p).hidden = p !== id; });
     cerrarMenu();
     window.scrollTo(0, 0);
   }
@@ -401,7 +401,7 @@
   /* ---- Estado de los sectores en el servidor (en curso / controlados) ---- */
   var ESTADO_SECTORES = [];
   function traerEstado() {
-    return API.estado(CFG.api_url, CLAVE).then(function (r) { ESTADO_SECTORES = r.sesiones || []; })
+    return API.estado(CFG.api_url, CLAVE).then(function (r) { ESTADO_SECTORES = r.sesiones || []; return revisarRemotos(r); })
       .catch(function () { ESTADO_SECTORES = []; });
   }
   function estadoSector(ubicacion, sector) {
@@ -476,12 +476,19 @@
   });
 
   function textoControl(n) { return (n || 1) + '° control'; }
+  function lineasTexto(n) { n = n || 0; return n === 1 ? '1 línea' : n + ' líneas'; }
   function vecesTexto(n) { return n === 1 ? '1 vez' : n + ' veces'; }
 
   function avisoEnCurso(sector, d) {
     var quien = d && d.personas && d.personas.length ? ' por ' + d.personas.join(', ') : '';
     var desde = d && d.inicio ? ' desde el ' + d.inicio : '';
-    return aviso('Sector en curso', 'El sector ' + sector + ' ya se está controlando' + quien + desde + '. No se puede empezar otro control hasta que ese se finalice.');
+    var botones = [{ texto: 'Aceptar', clase: 'btn-marino', valor: null }];
+    if (d && d.id) botones.unshift({ texto: 'Ver lo cargado', icono: 'ojo', valor: 'ver' });
+    return abrirModal({
+      titulo: 'Sector en curso',
+      texto: 'El sector ' + sector + ' ya se está controlando' + quien + desde + '. No se puede empezar otro control hasta que ese se finalice. Se puede ver lo cargado, sin modificar nada.',
+      botones: botones
+    }).then(function (v) { if (v === 'ver') verRemoto(d.id, 'p1'); });
   }
   function avisoSinConexion(que) {
     return aviso('Se necesita conexión', 'Para ' + que + ' se necesita conexión a internet, porque se verifica que nadie más esté controlando el sector. Después se puede cargar sin conexión.');
@@ -592,7 +599,11 @@
         li.className = 'fin-item';
         var enCurso = s.estado === 'abierta';
         var estado;
-        if (enCurso) {
+        if (s.eliminadoAdmin) {
+          estado = '<span class="fin-estado pend">' + ICONOS.svg('alerta') + 'Eliminado por el administrador</span>';
+        } else if (s.cerradoAdmin) {
+          estado = '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + 'Cerrado por el administrador</span>';
+        } else if (enCurso) {
           estado = '<span class="fin-estado curso">' + ICONOS.svg('lapiz') + 'En curso</span>';
         } else if (s.drive && s.drive.estado === 'ok') {
           estado = '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + (s.drive.url ? '<a href="' + esc(s.drive.url) + '" target="_blank" rel="noopener">Guardado en Drive</a>' : 'Guardado en Drive') + '</span>';
@@ -602,7 +613,7 @@
         li.innerHTML =
           '<div class="fin-cabeza"><div class="fin-titulo">' + esc(s.sector) + ' · ' + esc(s.ubicacion) + (s.control > 1 ? ' · ' + textoControl(s.control) : '') + '</div></div>' +
           '<div class="fin-dato">' + esc(personasDe(s).join(', ')) + ' · Encargado: ' + esc(s.encargado) + '</div>' +
-          '<div class="fin-dato">' + (s.lineas || 0) + ' líneas · ' + (enCurso ? 'Inicio: ' + esc(s.inicio) : esc(s.cierre)) + '</div>' + estado +
+          '<div class="fin-dato">' + lineasTexto(s.lineas) + ' · ' + (enCurso ? 'Inicio: ' + esc(s.inicio) : esc(s.cierre)) + '</div>' + estado +
           '<div class="fin-botones"></div>';
         var bot = li.querySelector('.fin-botones');
         if (enCurso) {
@@ -613,11 +624,19 @@
           x.addEventListener('click', function () { eliminarSesion(s.id); });
           li.querySelector('.fin-cabeza').appendChild(x);
           bot.appendChild(botonChico('Continuar', 'lapiz', 'btn-marino', function () { continuarSesion(s.id); }));
-        } else if (!(s.drive && s.drive.estado === 'ok')) {
+        } else if (s.eliminadoAdmin) {
+          var q = document.createElement('button');
+          q.type = 'button'; q.className = 'btn-icono fin-eliminar';
+          q.setAttribute('aria-label', 'Quitar de este celular');
+          q.innerHTML = ICONOS.svg('x');
+          q.addEventListener('click', function () { quitarLocal(s.id); });
+          li.querySelector('.fin-cabeza').appendChild(q);
+        } else if (!s.cerradoAdmin && !(s.drive && s.drive.estado === 'ok')) {
           bot.appendChild(botonChico('Reintentar', 'nubeSubir', 'btn-marino', function () { subirFinal(s.id, true); }));
         }
+        if (!enCurso) bot.appendChild(botonChico('Ver', 'ojo', 'btn-fantasma', function () { verLocal(s.id); }));
         bot.appendChild(botonChico('Descargar Excel', 'descargar', 'btn-fantasma', function () { descargarExcel(s.id); }));
-        if (!enCurso) bot.appendChild(botonChico('Reabrir', 'reabrir', 'btn-fantasma', function () { reabrir(s.id); }));
+        if (!enCurso && !s.eliminadoAdmin) bot.appendChild(botonChico('Reabrir', 'reabrir', 'btn-fantasma', function () { reabrir(s.id); }));
         ul.appendChild(li);
       });
     });
@@ -649,20 +668,67 @@
     return b;
   }
 
+  /* Pide la clave de administrador (no se guarda: la verifica el Apps Script cada vez) */
+  function pedirClaveAdmin(titulo, texto) {
+    var p = abrirModal({
+      titulo: titulo,
+      html: '<p>' + esc(texto) + '</p><div class="campo"><label for="f-clave-admin">Clave de administrador</label>' +
+        '<input id="f-clave-admin" class="control" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></div>' +
+        '<p id="clave-admin-error" class="msg-error"></p>',
+      enFila: true,
+      botones: [
+        { texto: 'Cancelar', valor: null },
+        { texto: 'Aceptar', clase: 'btn-marino', alPulsar: aceptar }
+      ]
+    });
+    function aceptar() {
+      var v = $('f-clave-admin').value;
+      if (!v) { $('clave-admin-error').textContent = 'Ingresar la clave.'; $('f-clave-admin').focus(); return; }
+      cerrarModal(v);
+    }
+    var inp = $('f-clave-admin');
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); aceptar(); } });
+    setTimeout(function () { inp.focus(); }, 60);
+    return p;
+  }
+
+  /* Reemplaza lo guardado en el celular por lo que tiene la planilla del Drive */
+  function cargarDesdeSheet(s, filas) {
+    return DB.registrosDe(s.id).then(function (locales) {
+      return locales.reduce(function (p, r) { return p.then(function () { return DB.del('registros', r.id); }); }, Promise.resolve());
+    }).then(function () {
+      var ahora = fechaHora();
+      var regs = filas.map(function (f, i) {
+        return { id: s.id + '-' + (i + 1), sesionId: s.id, seq: i + 1, sku: normSku(f.sku), nombre: f.nombre, cantidad: Number(f.cantidad) || 0,
+                 venc: f.venc || '', serie: f.serie || '', obs: f.obs || '', creado: ahora, actualizado: ahora, v: 0 };
+      });
+      s.seq = regs.length;
+      s.versionSubida = s.version || 0;
+      return regs.reduce(function (p, r) { return p.then(function () { return DB.put('registros', r); }); }, Promise.resolve());
+    });
+  }
+
   function reabrir(id) {
     DB.get('sesiones', id).then(function (s) {
       if (!s) return;
-      return confirmar('Reabrir sector ' + s.sector,
-        'Se podrá seguir cargando artículos en la misma sesión. Al volver a finalizar se actualiza el mismo archivo del Drive.',
-        'Reabrir', 'Cancelar').then(function (ok) {
-        if (!ok) return;
-        modalEspera('Verificando el sector...', '');
-        return API.reabrir(CFG.api_url, CLAVE, s.id).then(function () {
+      return pedirClaveAdmin('Reabrir sector ' + s.sector,
+        'Para reabrir un sector finalizado se necesita la clave de administrador. Se abre con todos los artículos que tiene su planilla del Drive.').then(function (ca) {
+        if (!ca) return;
+        modalEspera('Reabriendo el sector...', 'Verificando la clave y leyendo los artículos del Drive.');
+        return API.reabrir(CFG.api_url, CLAVE, s.id, ca).then(function () {
+          return DB.registrosDe(s.id).then(function (locales) {
+            // si este celular tiene algo que no llegó al Drive, se conserva (es lo más nuevo) y se sube al reabrir
+            if (locales.some(function (r) { return esPendiente(r, s); })) return;
+            return API.ver(CFG.api_url, CLAVE, s.id).then(function (v) { return cargarDesdeSheet(s, v.filas || []); }, function () {});
+          });
+        }).then(function () {
           cerrarModal(null);
-          s.estado = 'abierta'; s.cierre = ''; s.cierreTs = 0;
+          s.estado = 'abierta'; s.cierre = ''; s.cierreTs = 0; s.cerradoAdmin = false;
+          if (s.drive) s.drive.estado = 'parcial';
           return DB.put('sesiones', s).then(function () { return DB.put('meta', s.id, 'sesionAbierta'); }).then(function () { abrirSesion(s); });
         }).catch(function (e) {
           cerrarModal(null);
+          if (e.codigo === 'clave_admin') return aviso('Clave incorrecta', 'La clave de administrador no es correcta. El sector sigue finalizado.');
           if (e.codigo === 'en_curso') return avisoEnCurso(s.sector, e.datos);
           if (e.codigo === 'red' || e.codigo === 'sin_url') return avisoSinConexion('reabrir un sector');
           return aviso('No se pudo reabrir', API.mensaje(e));
@@ -670,6 +736,251 @@
       });
     });
   }
+
+  /* ================= Cierre o eliminación por el administrador ================= */
+  /* Marca la sesión local (sin avisar): se usa también para sesiones que no están abiertas en pantalla */
+  function marcarRemoto(id, tipo, cierre) {
+    return DB.get('sesiones', id).then(function (s) {
+      if (!s) return null;
+      s.estado = 'finalizada';
+      s.cierre = cierre || s.cierre || fechaHora();
+      s.cierreTs = s.cierreTs || Date.now();
+      if (tipo === 'eliminado') { s.eliminadoAdmin = true; s.drive = { estado: 'eliminado' }; }
+      else { s.cerradoAdmin = true; s.drive = Object.assign({}, s.drive || {}, { estado: 'ok' }); }
+      return DB.put('sesiones', s).then(function () { return DB.get('meta', 'sesionAbierta'); })
+        .then(function (ab) { if (ab === id) return DB.del('meta', 'sesionAbierta'); })
+        .then(function () { return s; });
+    });
+  }
+  /* El celular que estaba cargando se entera: deja de cargar y avisa qué no llegó al Drive */
+  var avisandoRemoto = false;
+  function cierreRemoto(id, tipo, cierre, desdeFinalizar) {
+    if (avisandoRemoto) return Promise.resolve();
+    avisandoRemoto = true;
+    clearTimeout(SYNC.timer);
+    var enPantalla = SESION && SESION.id === id;
+    return marcarRemoto(id, tipo, cierre).then(function (s) {
+      if (!s) return;
+      return DB.registrosDe(id).then(function (regs) {
+        var pend = regs.filter(function (r) { return esPendiente(r, s); }).length;
+        var eliminado = tipo === 'eliminado';
+        var html = '<p>' + (eliminado
+          ? 'El administrador eliminó el sector ' + esc(s.sector) + ' (' + esc(s.ubicacion) + ') y su planilla del Drive. Ya no se puede seguir cargando.'
+          : 'El administrador cerró el sector ' + esc(s.sector) + ' (' + esc(s.ubicacion) + '). Ya no se puede seguir cargando.') + '</p>';
+        if (pend) html += '<p><b>' + pend + (pend === 1 ? ' artículo cargado en este celular no llegó' : ' artículos cargados en este celular no llegaron') + ' al Drive.</b> Se ven en color en "Ver lo cargado" y se pueden descargar en Excel.</p>';
+        else if (!eliminado) html += '<p>Todo lo cargado en este celular está en la planilla del Drive.</p>';
+        var botones = [];
+        if (pend || eliminado) botones.push({ texto: 'Descargar Excel', icono: 'descargar', alPulsar: function () { descargarExcel(id); } });
+        botones.push({ texto: 'Aceptar', clase: 'btn-marino', valor: true });
+        return abrirModal({ titulo: eliminado ? 'El administrador eliminó este sector' : 'El administrador cerró este sector', html: html, botones: botones });
+      });
+    }).then(function () {
+      avisandoRemoto = false;
+      if (enPantalla || desdeFinalizar) return irPantalla1();
+      if (!$('p1').hidden) return renderFinalizados();
+    });
+  }
+  /* Revisión periódica mientras se carga (por si el administrador cierra el sector y no hay cambios para guardar) */
+  setInterval(function () {
+    if (!SESION || $('p2').hidden || !navigator.onLine || !CLAVE) return;
+    var id = SESION.id;
+    API.estado(CFG.api_url, CLAVE).then(function (r) {
+      if (!SESION || SESION.id !== id) return;
+      if ((r.eliminadas || []).indexOf(id) >= 0) return cierreRemoto(id, 'eliminado');
+      var x = (r.sesiones || []).filter(function (z) { return z.id === id; })[0];
+      if (x && x.estado === 'FINALIZADA' && x.cerradoAdmin) return cierreRemoto(id, 'cerrado', x.cierre);
+    }).catch(function () {});
+  }, 60000);
+  /* En la pantalla principal: actualiza el estado de los sectores de este celular */
+  function revisarRemotos(r) {
+    return DB.todos('sesiones').then(function (ss) {
+      var cambios = ss.filter(function (s) { return s.estado === 'abierta'; }).map(function (s) {
+        if ((r.eliminadas || []).indexOf(s.id) >= 0) return marcarRemoto(s.id, 'eliminado');
+        var x = (r.sesiones || []).filter(function (z) { return z.id === s.id; })[0];
+        if (x && x.estado === 'FINALIZADA' && x.cerradoAdmin) return marcarRemoto(s.id, 'cerrado', x.cierre);
+        return null;
+      }).filter(Boolean);
+      if (cambios.length) return Promise.all(cambios).then(function () { if (!$('p1').hidden) renderFinalizados(); });
+    });
+  }
+  function quitarLocal(id) {
+    return confirmar('Quitar de este celular', 'Se borra de este celular lo cargado en este sector. En el Drive no cambia nada.', 'Quitar', 'Cancelar')
+      .then(function (ok) {
+        if (!ok) return;
+        return DB.registrosDe(id).then(function (regs) {
+          return regs.reduce(function (p, r) { return p.then(function () { return DB.del('registros', r.id); }); }, Promise.resolve());
+        }).then(function () { return DB.del('sesiones', id); }).then(renderFinalizados);
+      });
+  }
+
+  /* ================= Solo lectura ================= */
+  var VISTA = { id: null, origen: 'p1', local: false };
+  function pintarVista(info, filas, pendientes) {
+    $('ver-titulo').textContent = info.sector + ' · ' + info.ubicacion + ((info.control || 1) > 1 ? ' · ' + textoControl(info.control) : '');
+    $('ver-sub').textContent = (info.personas || []).join(', ') + (info.encargado ? ' · Enc.: ' + info.encargado : '');
+    var estado = info.eliminado ? 'Eliminado por el administrador'
+      : info.estado === 'EN CURSO' ? 'En curso'
+      : (info.cerradoAdmin ? 'Cerrado por el administrador' : 'Finalizado');
+    var datos = [['Estado', estado], ['Inicio', info.inicio || '—']];
+    if (info.cierre) datos.push(['Cierre', info.cierre]);
+    if (info.actualizado) datos.push(['Último cambio', hace(info.actualizado)]);
+    datos.push(['Artículos', String(filas.length)]);
+    $('ver-info').innerHTML = '<p class="ver-aviso">' + ICONOS.svg('ojo') + '<span>' + (VISTA.local ? 'Solo lectura: lo cargado en este celular.' : 'Solo lectura: lo que tiene la planilla del Drive.') + '</span></p>' +
+      '<dl class="info-tabla">' + datos.map(function (d) { return '<dt>' + esc(d[0]) + '</dt><dd>' + esc(d[1]) + '</dd>'; }).join('') + '</dl>';
+    $('ver-lista-titulo').textContent = 'Artículos cargados (' + filas.length + ')';
+    var orden = filas.slice().reverse();   // el más reciente arriba, como en la carga
+    $('ver-lista').innerHTML = orden.length
+      ? orden.map(function (f) { return filaHtml(f, pendientes ? pendientes(f) : false, false); }).join('')
+      : '<li class="lista-vacia">Todavía no hay artículos cargados.</li>';
+    $('ver-ayuda').textContent = pendientes && filas.some(pendientes)
+      ? 'Las filas en color no llegaron a la planilla del Drive.'
+      : 'Solo lectura: no se puede agregar ni modificar nada.';
+  }
+  function verRemoto(id, origen) {
+    VISTA = { id: id, origen: origen || 'p1', local: false };
+    modalEspera('Cargando...', 'Leyendo los artículos del Drive.');
+    return API.ver(CFG.api_url, CLAVE, id).then(function (v) {
+      cerrarModal(null);
+      mostrar('p-ver');
+      pintarVista(v.sesion, v.filas || []);
+    }).catch(function (e) {
+      cerrarModal(null);
+      if (e.codigo === 'red' || e.codigo === 'sin_url') return aviso('Se necesita conexión', 'Para ver un sector se necesita conexión a internet.');
+      return aviso('No se pudo abrir', API.mensaje(e));
+    });
+  }
+  function verLocal(id) {
+    VISTA = { id: id, origen: 'p1', local: true };
+    return DB.get('sesiones', id).then(function (s) {
+      return DB.registrosDe(id).then(function (regs) {
+        regs.sort(function (a, b) { return a.seq - b.seq; });
+        mostrar('p-ver');
+        pintarVista({ sector: s.sector, ubicacion: s.ubicacion, control: s.control, personas: personasDe(s), encargado: s.encargado,
+          estado: s.estado === 'abierta' ? 'EN CURSO' : 'FINALIZADA', cerradoAdmin: s.cerradoAdmin, eliminado: s.eliminadoAdmin,
+          inicio: s.inicio, cierre: s.cierre }, regs, function (r) { return esPendiente(r, s); });
+      });
+    });
+  }
+  $('ver-volver').addEventListener('click', function () {
+    if (VISTA.origen === 'p-admin') { mostrar('p-admin'); return; }
+    irPantalla1();
+  });
+  $('ver-actualizar').addEventListener('click', function () {
+    if (VISTA.local) verLocal(VISTA.id); else verRemoto(VISTA.id, VISTA.origen);
+  });
+
+  function hace(iso) {
+    var t = Date.parse(iso);
+    if (!t) return '—';
+    var min = Math.round((Date.now() - t) / 60000);
+    if (min < 1) return 'hace menos de 1 minuto';
+    if (min < 60) return 'hace ' + min + (min === 1 ? ' minuto' : ' minutos');
+    var h = Math.floor(min / 60);
+    if (h < 24) return 'hace ' + h + (h === 1 ? ' hora' : ' horas');
+    var d = new Date(t);
+    return dos(d.getDate()) + '-' + dos(d.getMonth() + 1) + ' ' + dos(d.getHours()) + ':' + dos(d.getMinutes());
+  }
+
+  /* ================= Panel de administrador ================= */
+  var ADMIN = { clave: '', sesiones: [] };
+  function entrarAdmin() {
+    pedirClaveAdmin('Panel de administrador', 'Ingresar la clave de administrador.').then(function (ca) {
+      if (!ca) return;
+      modalEspera('Verificando...', '');
+      API.admin(CFG.api_url, CLAVE, ca).then(function (r) {
+        cerrarModal(null);
+        ADMIN.clave = ca;
+        ADMIN.sesiones = r.sesiones || [];
+        llenarFiltrosAdmin();
+        mostrar('p-admin');
+        pintarAdmin();
+      }).catch(function (e) {
+        cerrarModal(null);
+        if (e.codigo === 'red' || e.codigo === 'sin_url') return aviso('Se necesita conexión', 'El panel de administrador necesita conexión a internet.');
+        return aviso(e.codigo === 'clave_admin' ? 'Clave incorrecta' : 'No se pudo entrar', API.mensaje(e));
+      });
+    });
+  }
+  function recargarAdmin() {
+    return API.admin(CFG.api_url, CLAVE, ADMIN.clave).then(function (r) {
+      ADMIN.sesiones = r.sesiones || [];
+      pintarAdmin();
+    }).catch(function (e) { aviso('No se pudo actualizar', API.mensaje(e)); });
+  }
+  function llenarFiltrosAdmin() {
+    var ubis = (DATOS.ubicaciones || []).map(function (u) { return u.nombre; });
+    ADMIN.sesiones.forEach(function (x) { if (ubis.indexOf(x.ubicacion) < 0) ubis.push(x.ubicacion); });
+    var su = $('admin-ubicacion'), prev = su.value;
+    su.innerHTML = '<option value="">Todas las ubicaciones</option>' + ubis.map(function (u) { return '<option>' + esc(u) + '</option>'; }).join('');
+    su.value = ubis.indexOf(prev) >= 0 ? prev : '';
+  }
+  function estadoAdminDe(x) { return x.estado === 'EN CURSO' ? 'curso' : 'final'; }
+  function pintarAdmin() {
+    var fu = $('admin-ubicacion').value, fe = $('admin-estado').value;
+    var lista = ADMIN.sesiones.filter(function (x) {
+      return (!fu || x.ubicacion === fu) && (!fe || estadoAdminDe(x) === fe);
+    }).sort(function (a, b) {
+      if (estadoAdminDe(a) !== estadoAdminDe(b)) return estadoAdminDe(a) === 'curso' ? -1 : 1;
+      return String(b.actualizado || b.id).localeCompare(String(a.actualizado || a.id));
+    });
+    var enCurso = ADMIN.sesiones.filter(function (x) { return x.estado === 'EN CURSO'; }).length;
+    $('admin-sub').textContent = ADMIN.sesiones.length + ' sectores · ' + enCurso + ' en curso';
+    var ul = $('admin-lista');
+    ul.innerHTML = '';
+    if (!lista.length) { ul.innerHTML = '<li class="lista-vacia">No hay sectores con ese filtro.</li>'; return; }
+    lista.forEach(function (x) {
+      var li = document.createElement('li');
+      li.className = 'fin-item';
+      var estado = x.estado === 'EN CURSO'
+        ? '<span class="fin-estado curso">' + ICONOS.svg('lapiz') + 'En curso</span>'
+        : '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + (x.cerradoAdmin ? 'Cerrado por el administrador' : 'Finalizado') + '</span>';
+      li.innerHTML =
+        '<div class="fin-cabeza"><div class="fin-titulo">' + esc(x.sector) + ' · ' + esc(x.ubicacion) + ((x.control || 1) > 1 ? ' · ' + textoControl(x.control) : '') + '</div></div>' +
+        '<div class="fin-dato">' + esc((x.personas || []).join(', ')) + (x.encargado ? ' · Encargado: ' + esc(x.encargado) : '') + '</div>' +
+        '<div class="fin-dato">' + lineasTexto(x.filas) + ' · Inicio: ' + esc(x.inicio || '—') + (x.cierre ? ' · Cierre: ' + esc(x.cierre) : '') + '</div>' +
+        '<div class="fin-dato">Último cambio: ' + esc(hace(x.actualizado)) + '</div>' + estado +
+        '<div class="fin-botones"></div>';
+      var bot = li.querySelector('.fin-botones');
+      bot.appendChild(botonChico('Ver', 'ojo', 'btn-marino', function () { verRemoto(x.id, 'p-admin'); }));
+      if (x.estado === 'EN CURSO') bot.appendChild(botonChico('Cerrar sector', 'bandera', 'btn-fantasma', function () { cerrarAdmin(x); }));
+      bot.appendChild(botonChico('Eliminar', 'x', 'btn-borrar', function () { eliminarAdmin(x); }));
+      ul.appendChild(li);
+    });
+  }
+  function cerrarAdmin(x) {
+    confirmar('¿Cerrar el sector ' + x.sector + ' (' + x.ubicacion + ')?',
+      'Último cambio: ' + hace(x.actualizado) + ' · ' + lineasTexto(x.filas) + ' en la planilla. Si alguien lo está cargando, en su celular aparece que el administrador lo cerró y ya no puede cargar más. La planilla queda como FINALIZADA.',
+      'Cerrar sector', 'Cancelar').then(function (ok) {
+      if (!ok) return;
+      modalEspera('Cerrando...', '');
+      API.cerrar(CFG.api_url, CLAVE, x.id, ADMIN.clave).then(function () {
+        cerrarModal(null); toast('Sector cerrado', null, 2000); return recargarAdmin();
+      }).catch(function (e) { cerrarModal(null); aviso('No se pudo cerrar', API.mensaje(e)); });
+    });
+  }
+  function eliminarAdmin(x) {
+    abrirModal({
+      titulo: '¿Eliminar definitivamente el sector ' + x.sector + ' (' + x.ubicacion + ')?',
+      html: '<p><b>Se borra el registro de este control y su planilla del Drive</b> (' + lineasTexto(x.filas) + '; va a la papelera del Drive).</p>' +
+        '<p>Si alguien lo está cargando, en su celular aparece que el administrador lo eliminó y ya no puede seguir.</p>' +
+        '<p><b>No se puede deshacer.</b></p>',
+      enFila: true,
+      botones: [{ texto: 'Cancelar', valor: false }, { texto: 'Eliminar definitivamente', clase: 'btn-borrar', valor: true }]
+    }).then(function (ok) {
+      if (!ok) return;
+      modalEspera('Eliminando...', '');
+      API.eliminarAdmin(CFG.api_url, CLAVE, x.id, ADMIN.clave).then(function () {
+        cerrarModal(null); toast('Sector eliminado', null, 2000); return recargarAdmin();
+      }).catch(function (e) { cerrarModal(null); aviso('No se pudo eliminar', API.mensaje(e)); });
+    });
+  }
+  $('admin-ubicacion').addEventListener('change', pintarAdmin);
+  $('admin-estado').addEventListener('change', pintarAdmin);
+  $('admin-actualizar').addEventListener('click', function () {
+    modalEspera('Actualizando...', '');
+    recargarAdmin().then(function () { cerrarModal(null); });
+  });
+  $('admin-salir').addEventListener('click', function () { ADMIN.clave = ''; ADMIN.sesiones = []; irPantalla1(); });
 
   /* ================= Pantalla 2 ================= */
   function abrirSesion(s) {
@@ -1149,6 +1460,7 @@
       guardando = true;
       existente.cantidad += cant;
       existente.actualizado = fechaHora();
+      existente.v = (SESION.version || 0) + 1;
       if (obs) existente.obs = (existente.obs ? existente.obs + ' / ' + obs : obs).slice(0, CFG.MAX_OBSERVACIONES);
       var editId = form.editId;
       return DB.put('registros', existente).then(function () {
@@ -1165,13 +1477,13 @@
   function agregarRegistro(d) {
     SESION.seq = (SESION.seq || 0) + 1;
     var ahora = fechaHora();
-    var r = { id: SESION.id + '-' + SESION.seq, sesionId: SESION.id, seq: SESION.seq, sku: d.sku, nombre: d.nombre, cantidad: d.cantidad, venc: d.venc || '', serie: d.serie || '', obs: d.obs, creado: ahora, actualizado: ahora };
+    var r = { id: SESION.id + '-' + SESION.seq, sesionId: SESION.id, seq: SESION.seq, sku: d.sku, nombre: d.nombre, cantidad: d.cantidad, venc: d.venc || '', serie: d.serie || '', obs: d.obs, creado: ahora, actualizado: ahora, v: (SESION.version || 0) + 1 };
     return DB.put('sesiones', SESION).then(function () { return DB.put('registros', r); }).then(function () { REGISTROS.push(r); return r; });
   }
   function actualizarRegistro(id, d) {
     var r = REGISTROS.filter(function (x) { return x.id === id; })[0];
     if (!r) return Promise.reject(new Error('registro'));
-    Object.assign(r, d, { actualizado: fechaHora() });
+    Object.assign(r, d, { actualizado: fechaHora(), v: (SESION.version || 0) + 1 });
     return DB.put('registros', r).then(function () { return r; });
   }
   function borrarRegistro(id) {
@@ -1181,6 +1493,18 @@
   }
 
   /* ---- Lista de registros ---- */
+  function esPendiente(r, s) { return (r.v || 0) > ((s && s.versionSubida) || 0); }
+  function filaHtml(r, pendiente, conFoco) {
+    return '<li class="fila' + (pendiente ? ' sin-subir' : '') + '"' + (conFoco ? ' tabindex="0"' : '') + (r.id ? ' data-id="' + esc(r.id) + '"' : '') + '>' +
+      '<div class="fila-nombre">' + esc(r.nombre) + '</div>' +
+      '<div class="fila-datos"><span class="mono">' + esc(r.sku) + '</span>' +
+      '<span>Cant.: <span class="fila-cant">' + r.cantidad + '</span></span>' +
+      (r.serie ? '<span>N.° serie: <span class="mono">' + esc(r.serie) + '</span></span>' : '') +
+      (r.venc ? '<span>' + esc(r.venc) + '</span>' : '') +
+      (r.obs ? '<span class="fila-obs">' + esc(r.obs) + '</span>' : '') +
+      (pendiente ? '<span class="fila-pend">Sin guardar en el Drive</span>' : '') +
+      '</div></li>';
+  }
   function renderRegistros(resaltarId) {
     var ul = $('lista-registros');
     $('barra-cuenta').textContent = REGISTROS.length;
@@ -1190,20 +1514,24 @@
       return;
     }
     var orden = REGISTROS.slice().sort(function (a, b) { return b.seq - a.seq; });
-    ul.innerHTML = orden.map(function (r) {
-      return '<li class="fila" tabindex="0" data-id="' + esc(r.id) + '">' +
-        '<div class="fila-nombre">' + esc(r.nombre) + '</div>' +
-        '<div class="fila-datos"><span class="mono">' + esc(r.sku) + '</span>' +
-        '<span>Cant.: <span class="fila-cant">' + r.cantidad + '</span></span>' +
-        (r.serie ? '<span>N.° serie: <span class="mono">' + esc(r.serie) + '</span></span>' : '') +
-        (r.venc ? '<span>' + esc(r.venc) + '</span>' : '') +
-        (r.obs ? '<span class="fila-obs">' + esc(r.obs) + '</span>' : '') +
-        '</div></li>';
-    }).join('');
+    var scroll = ul.scrollTop;
+    ul.innerHTML = orden.map(function (r) { return filaHtml(r, esPendiente(r, SESION), true); }).join('');
+    ul.scrollTop = scroll;
     if (resaltarId) {
       var li = ul.querySelector('[data-id="' + resaltarId + '"]');
       if (li) { li.classList.add('resaltada'); li.scrollIntoView({ block: 'nearest' }); }
     }
+  }
+  /* Después de cada guardado en el Drive se quita el color de lo que ya llegó */
+  function marcarSubidos() {
+    if (!SESION || $('p2').hidden) return;
+    $('lista-registros').querySelectorAll('.fila.sin-subir').forEach(function (li) {
+      var r = REGISTROS.filter(function (x) { return x.id === li.getAttribute('data-id'); })[0];
+      if (r && !esPendiente(r, SESION)) {
+        li.classList.remove('sin-subir');
+        var t = li.querySelector('.fila-pend'); if (t) t.remove();
+      }
+    });
   }
 
   /* Pulsación larga sobre una fila */
@@ -1329,9 +1657,9 @@
       [{ v: 'ID de sesión', negrita: true }, s.id],
       [{ v: 'Estado', negrita: true }, estado],
       [],
-      ['SKU', 'Nombre', 'Cantidad', 'Observaciones', 'Vencimiento/Nro. de Serie'].map(function (t) { return { v: t, negrita: true }; })
+      ['SKU', 'Nombre', 'Cantidad', 'Observaciones', 'Vencimiento', 'Nro. de serie'].map(function (t) { return { v: t, negrita: true }; })
     ];
-    regs.forEach(function (r) { filas.push([r.sku, r.nombre, { v: r.cantidad, tipo: 'n' }, r.obs || '', r.serie || r.venc || '']); });
+    regs.forEach(function (r) { filas.push([r.sku, r.nombre, { v: r.cantidad, tipo: 'n' }, r.obs || '', r.venc || '', r.serie || '']); });
     return filas;
   }
   function nombreBase(s) {
@@ -1343,7 +1671,7 @@
       return DB.registrosDe(sesionId).then(function (regs) {
         regs.sort(function (a, b) { return a.seq - b.seq; });
         var estado = s.estado === 'finalizada' ? 'FINALIZADA' : 'PARCIAL';
-        var blob = XLSX_MINI.libro('Inventario', filasPlanilla(s, regs, estado), { fijarFilas: 11, anchos: [16, 48, 11, 36, 28] });
+        var blob = XLSX_MINI.libro('Inventario', filasPlanilla(s, regs, estado), { fijarFilas: 11, anchos: [16, 48, 11, 36, 28, 22] });
         var nombre = (estado === 'PARCIAL' ? 'PARCIAL_' : '') + nombreBase(s) + '.xlsx';
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
@@ -1364,7 +1692,7 @@
       var version = (SESION && SESION.id === sesionId ? SESION.version : s.version) || 0;
       return DB.registrosDe(sesionId).then(function (regs) {
         regs.sort(function (a, b) { return a.seq - b.seq; });
-        var lista = regs.map(function (r) { return { sku: r.sku, nombre: r.nombre, cantidad: r.cantidad, obs: r.obs || '', venc: r.serie || r.venc || '' }; });
+        var lista = regs.map(function (r) { return { sku: r.sku, nombre: r.nombre, cantidad: r.cantidad, obs: r.obs || '', venc: r.venc || '', serie: r.serie || '' }; });
         return API.guardar(CFG.api_url, CLAVE, datosSesionParaDrive(s), lista, estado).then(function (res) {
           var destino = (SESION && SESION.id === sesionId) ? Promise.resolve(SESION) : DB.get('sesiones', sesionId);
           return destino.then(function (s2) {
@@ -1407,10 +1735,12 @@
     SYNC.estado = 'guardando'; pintarSync();
     SYNC.enVuelo = subir(id, 'PARCIAL').then(function () {
       SYNC.estado = 'ok'; SYNC.error = '';
+      marcarSubidos();
       return true;
     }, function (e) {
       SYNC.estado = 'error'; SYNC.error = API.mensaje(e);
       if (e.codigo === 'clave') manejarErrorFondo(e);
+      if (e.codigo === 'cerrado' || e.codigo === 'eliminado') { SYNC.estado = 'ok'; cierreRemoto(id, e.codigo, e.datos && e.datos.cierre); }
       return false;
     }).then(function (ok) {
       SYNC.enVuelo = null;
@@ -1497,6 +1827,7 @@
         botones: [{ texto: 'Aceptar', clase: 'btn-marino', valor: true }]
       });
     }).catch(function (e) {
+      if (e.codigo === 'cerrado' || e.codigo === 'eliminado') return cierreRemoto(id, e.codigo, e.datos && e.datos.cierre, true);
       return abrirModal({
         titulo: 'No se pudo guardar en el Drive',
         html: '<p>' + esc(API.mensaje(e)) + '</p><p>El inventario quedó guardado en este celular. Se puede reintentar ahora o más tarde desde "Sectores finalizados". También se puede descargar el Excel.</p>',
@@ -1517,12 +1848,12 @@
     if (reintentando || !CLAVE || !navigator.onLine) return;
     reintentando = true;
     DB.todos('sesiones').then(function (ss) {
-      var pend = ss.filter(function (s) { return s.estado === 'finalizada' && (!s.drive || s.drive.estado !== 'ok'); });
+      var pend = ss.filter(function (s) { return s.estado === 'finalizada' && !s.eliminadoAdmin && !s.cerradoAdmin && (!s.drive || s.drive.estado !== 'ok'); });
       var parciales = ss.filter(function (s) { return s.estado === 'abierta' && pendienteSync(s) && !(SESION && SESION.id === s.id); });
       return parciales.reduce(function (p, s) {
-        return p.then(function () { return subir(s.id, 'PARCIAL').catch(function () {}); });
+        return p.then(function () { return subir(s.id, 'PARCIAL').catch(function (e) { if (e.codigo === 'cerrado' || e.codigo === 'eliminado') return marcarRemoto(s.id, e.codigo, e.datos && e.datos.cierre); }); });
       }, Promise.resolve()).then(function () { return pend.reduce(function (p, s) {
-        return p.then(function () { return subir(s.id, 'FINALIZADA').catch(function () {}); });
+        return p.then(function () { return subir(s.id, 'FINALIZADA').catch(function (e) { if (e.codigo === 'cerrado' || e.codigo === 'eliminado') return marcarRemoto(s.id, e.codigo, e.datos && e.datos.cierre); }); });
       }, Promise.resolve()); }).then(function () { if ((pend.length || parciales.length) && !$('p1').hidden) renderFinalizados(); });
     }).finally(function () { reintentando = false; });
   }
@@ -1571,6 +1902,7 @@
       { sep: true },
       { texto: 'Actualizar listas y catálogo', icono: 'actualizar', fn: actualizarListas },
       { texto: 'Cambiar clave', icono: 'llave', fn: cambiarClave },
+      { texto: 'Panel de administrador', icono: 'escudo', fn: entrarAdmin },
       { texto: 'Información', icono: 'info', fn: informacion }
     ], $('btn-menu-p1'));
   });

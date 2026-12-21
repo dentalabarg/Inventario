@@ -182,8 +182,57 @@ window.addEventListener('resize', ajustarEscala);
     <section class="tarjeta lista-sec" aria-labelledby="lista-titulo">
       <h2 class="lista-titulo" id="lista-titulo">Artículos cargados</h2>
       <ul id="lista-registros" class="lista-registros"></ul>
-      <p class="ayuda ayuda-lista">Mantener pulsada una fila para editar o borrar</p>
+      <p class="ayuda ayuda-lista">Mantener pulsada una fila para editar o borrar. Las filas en color ámbar todavía no llegaron al Drive.</p>
     </section>
+  </div>
+</main>
+
+<!-- Solo lectura -->
+<main id="p-ver" class="pantalla" hidden>
+  <header class="barra-sup">
+    <button class="btn-icono" id="ver-volver" type="button" aria-label="Volver" data-icono="volver"></button>
+    <div class="barra-info barra-info-estatica">
+      <span class="barra-sector" id="ver-titulo"></span>
+      <span class="barra-personas" id="ver-sub"></span>
+    </div>
+    <button class="btn-icono" id="ver-actualizar" type="button" aria-label="Actualizar" data-icono="actualizar"></button>
+  </header>
+  <div class="p2-cuerpo">
+    <div class="tarjeta ver-info" id="ver-info"></div>
+    <section class="tarjeta lista-sec" aria-labelledby="ver-lista-titulo">
+      <h2 class="lista-titulo" id="ver-lista-titulo">Artículos cargados</h2>
+      <ul id="ver-lista" class="lista-registros lista-ver"></ul>
+      <p class="ayuda ayuda-lista" id="ver-ayuda"></p>
+    </section>
+  </div>
+</main>
+
+<!-- Panel de administrador -->
+<main id="p-admin" class="pantalla" hidden>
+  <header class="barra-sup">
+    <button class="btn-icono" id="admin-salir" type="button" aria-label="Salir del panel" data-icono="volver"></button>
+    <div class="barra-info barra-info-estatica">
+      <span class="barra-sector">Panel de administrador</span>
+      <span class="barra-personas" id="admin-sub"></span>
+    </div>
+    <button class="btn-icono" id="admin-actualizar" type="button" aria-label="Actualizar" data-icono="actualizar"></button>
+  </header>
+  <div class="p2-cuerpo">
+    <div class="tarjeta admin-filtros">
+      <div class="campo">
+        <label for="admin-ubicacion">Ubicación</label>
+        <select id="admin-ubicacion" class="control select"></select>
+      </div>
+      <div class="campo">
+        <label for="admin-estado">Estado</label>
+        <select id="admin-estado" class="control select">
+          <option value="">Todos</option>
+          <option value="curso">En curso</option>
+          <option value="final">Finalizados</option>
+        </select>
+      </div>
+    </div>
+    <ul id="admin-lista" class="lista-finalizados"></ul>
   </div>
 </main>
 
