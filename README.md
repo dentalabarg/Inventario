@@ -21,7 +21,8 @@ Celular (app en GitHub Pages)  ──►  Apps Script (con clave)  ──►  Dr
 - La clave se guarda en el Apps Script (Propiedades de la secuencia de comandos → `CLAVE`), nunca en este repositorio.
 - Cada celular pide la clave una sola vez. También se puede configurar con un link: `https://dentalabarg.github.io/Inventario/#clave=LA_CLAVE` (la app la guarda y la borra de la barra de direcciones).
 - **Control de sectores entre celulares:** el Apps Script lleva un registro de las sesiones (en las propiedades del script, con el prefijo `S_`). Al tocar *Continuar* se verifica el sector: si alguien lo está controlando, no se puede empezar otro control; si ya se finalizó, se avisa y se ofrece hacer el 2.° (3.°, ...) control, que queda indicado en la planilla. Por eso **empezar, reabrir o eliminar un sector necesita conexión**; cargar artículos no.
-- La planilla se crea en el Drive apenas se empieza el sector (estado PARCIAL) y se actualiza con cada respaldo y al finalizar.
+- La planilla se crea en el Drive apenas se empieza el sector (estado PARCIAL) y **se actualiza en línea con cada cambio** (agregar, sumar, editar, borrar, personas). Los cambios seguidos se juntan en un envío y nunca hay dos envíos a la vez de la misma sesión. Sin conexión, todo queda en el celular y se reintenta solo; el ícono de la nube en la barra superior muestra el estado (verde: todo guardado; azul: guardando; ámbar: cambios sin guardar).
+- **Números de serie:** al lado de la cantidad está la casilla "Tiene nro. de serie". Si el artículo es *Identificado* en "Datos", sale marcada y no se puede destildar. Con la casilla marcada aparece una caja de número de serie por unidad (hasta 100 por carga), todas obligatorias y sin repetir. Cada unidad se guarda como una fila con cantidad 1 y su número de serie.
 - Un sector en curso se puede **eliminar** desde la pantalla principal (X de su tarjeta): se borra lo cargado en el celular, su registro y su archivo del Drive (va a la papelera).
 - Se pueden elegir **varias personas** por sector y agregar o quitar personas durante el control (menú ☰).
 - Hay **un solo archivo por sesión**: el respaldo parcial y la versión final escriben sobre el mismo archivo (se busca por el ID de sesión). Reabrir un sector y volver a finalizar actualiza ese mismo archivo.
@@ -82,7 +83,7 @@ A los pocos minutos queda en https://dentalabarg.github.io/Inventario/.
 
 | Hoja | Contenido |
 |---|---|
-| Articulos | Encabezados en la fila 1: **SKU**, **Nombre** y, opcional, **Marca** (en cualquier orden). Sin encabezados: A = SKU, B = Nombre, C = Marca |
+| Articulos | Encabezados en la fila 1: **SKU**, **Nombre**, **Marca** y **Nro de Serie** (en cualquier orden; Marca y Nro de Serie son opcionales). Nro de Serie dice *Identificado* (número de serie obligatorio) o *No Identificado*. Sin encabezados: A = SKU, B = Nombre, C = Marca, D = Nro de Serie |
 | Nombres | Columna A: personas que inventarían |
 | Encargados | Columna A: encargados de sector (si está vacía se usa "Nombres") |
 | Vencimientos | Columna A: opciones del campo Vencimiento. Las filas que empiezan con "(" son aclaraciones y no se muestran |
@@ -104,7 +105,7 @@ Hoja **Inventario**, con posiciones fijas para poder consolidar con un script:
 | 8 | ID de sesión | AAAAMMDD-HHMM-xxxxxx |
 | 9 | Estado | FINALIZADA o PARCIAL |
 | 10 | (vacía) | |
-| 11 | SKU · Nombre · Cantidad · Observaciones · Vencimiento/Nro. de Serie | |
+| 11 | SKU · Nombre · Cantidad · Observaciones · Vencimiento/Nro. de Serie (con número de serie: una fila por unidad, cantidad 1) | |
 | 12+ | un registro por fila, en orden de carga | |
 
 Nombre del archivo: `inventario_<Ubicación>_<Sector>_control-<N>_<Personas>_<ID>` (sin tildes ni espacios). Los respaldos parciales llevan el prefijo `PARCIAL_`.

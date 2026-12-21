@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.2.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.3.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var CATALOGO = {};           // SKU normalizado -> {sku, nombre}
@@ -215,7 +215,7 @@
       if (!sku || !nombre) return;
       var k = normSku(sku);
       if (CATALOGO[k]) return;
-      CATALOGO[k] = { sku: k, nombre: nombre, marca: marca };
+      CATALOGO[k] = { sku: k, nombre: nombre, marca: marca, ident: Number(a[3]) === 1 };
       INDICE.push({ k: k, t: normTexto(nombre + ' ' + marca) + ' ' + k.toLowerCase(), nombre: nombre, marca: marca });
     });
   }
@@ -632,6 +632,7 @@
 
   function volverInicio() {
     if (!SESION) return;
+    if (pendienteSync(SESION)) sincronizar();
     SESION.lineas = REGISTROS.length;
     DB.put('sesiones', SESION).then(function () { return DB.del('meta', 'sesionAbierta'); }).then(function () {
       return irPantalla1();
@@ -676,6 +677,8 @@
     return DB.registrosDe(s.id).then(function (rs) {
       REGISTROS = rs.sort(function (a, b) { return a.seq - b.seq; });
       pintarBarra();
+      SYNC.estado = 'ok'; SYNC.error = '';
+      if (pendienteSync(s)) programarSync(800); else pintarSync();
       mostrar('p2');
       limpiarForm();
       renderRegistros();
@@ -695,7 +698,7 @@
       if (!el) return;
       SESION.personas = el;
       SESION.persona = el.join(', ');
-      DB.put('sesiones', SESION).then(function () { pintarBarra(); toast('Personas actualizadas', null, 1600); });
+      DB.put('sesiones', SESION).then(function () { pintarBarra(); huboCambio(); toast('Personas actualizadas', null, 1600); });
     });
   }
 
@@ -783,7 +786,8 @@
     fNombre.value = a.nombre; form.nombreAuto = false;
     cerrarSugerencias();
     quitarError(fSku); quitarError(fNombre);
-    if (fCant.readOnly) fVenc.focus(); else fCant.focus();
+    ajustarCasillaSerie();
+    fCant.focus();
   }
 
   Object.keys(LISTAS).forEach(function (nombre) {
@@ -831,12 +835,13 @@
       mostrarLista('sku');
     }
     quitarError(fSku);
+    ajustarCasillaSerie();
   });
   fSku.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     var L = LISTAS.sku, items = L.ul.querySelectorAll('.opcion');
-    if (form.sel) { if (fCant.readOnly) fVenc.focus(); else fCant.focus(); }
+    if (form.sel) fCant.focus();
     else if (!L.ul.hidden && items.length) elegirArticulo(items[Math.max(L.activa, 0)].getAttribute('data-sku'));
     else if (fSku.value.trim()) mostrarError('No hay ningún artículo con ese SKU. Buscarlo por nombre.', fNombre);
     else fNombre.focus();
@@ -851,6 +856,7 @@
     }
     quitarError(fNombre);
     mostrarLista('nombre');
+    ajustarCasillaSerie();
   });
   fNombre.addEventListener('focus', function () { if (!form.sel && fNombre.value && LISTAS.nombre.ul.hidden) mostrarLista('nombre'); });
   fNombre.addEventListener('keydown', function (e) {
@@ -878,29 +884,88 @@
   });
 
   /* ---- Cantidad ---- */
+  var MAX_SERIES = 100;
   fCant.addEventListener('input', function () {
     var limpio = fCant.value.replace(/[^0-9]/g, '');
     if (limpio !== fCant.value) fCant.value = limpio;
     quitarError(fCant);
+    if (chkSerie.checked) pintarSeries();
   });
 
-  /* ---- Vencimiento / Nro. de serie (combo propio) ---- */
+  /* ---- "Tiene nro. de serie": una caja de número de serie por unidad ---- */
+  var chkSerie = $('f-tiene-serie');
+  var seriesVals = [];   // lo escrito en cada caja (se conserva al cambiar la cantidad)
+
+  function articuloIdentificado() { return !!(form.sel && CATALOGO[form.sel] && CATALOGO[form.sel].ident); }
+
+  /* Ajusta la casilla al artículo elegido: identificado = marcada y fija */
+  function ajustarCasillaSerie() {
+    var ident = articuloIdentificado();
+    $('check-serie').classList.toggle('fija', ident);
+    if (ident && !chkSerie.checked) { chkSerie.checked = true; alCambiarSerie(); }
+    else if (!ident && form.casillaFijaAntes && chkSerie.checked) { chkSerie.checked = false; alCambiarSerie(); }
+    form.casillaFijaAntes = ident;
+  }
+  chkSerie.addEventListener('click', function (e) {
+    if (articuloIdentificado() && !chkSerie.checked) {
+      e.preventDefault();   // no se puede destildar
+      aviso('Artículo identificado', 'Este artículo es identificado: cada unidad se carga con su número de serie, que es obligatorio.');
+    }
+  });
+  chkSerie.addEventListener('change', alCambiarSerie);
+
+  function leerSeries() {
+    $('lista-series').querySelectorAll('input').forEach(function (inp, i) { seriesVals[i] = inp.value; });
+  }
+  function alCambiarSerie() {
+    var con = chkSerie.checked;
+    $('bloque-venc').hidden = con;
+    $('bloque-series').hidden = !con;
+    if (!con && fCant.readOnly) { fCant.readOnly = false; $('cant-ayuda').hidden = true; }
+    if (con) { cerrarOpcionesVenc(); pintarSeries(); }
+    quitarError(null);
+  }
+  function pintarSeries() {
+    leerSeries();
+    var cont = $('lista-series');
+    var n = parseInt(fCant.value, 10) || 0;
+    var ayuda = $('series-ayuda');
+    if (n < 1) {
+      cont.innerHTML = '';
+      ayuda.textContent = 'Ingresar la cantidad para cargar un número de serie por unidad.';
+      ayuda.hidden = false;
+      return;
+    }
+    if (n > MAX_SERIES) {
+      cont.innerHTML = '';
+      ayuda.textContent = 'Con número de serie se pueden cargar hasta ' + MAX_SERIES + ' unidades por vez.';
+      ayuda.hidden = false;
+      return;
+    }
+    ayuda.hidden = true;
+    var html = '';
+    for (var i = 0; i < n; i++) {
+      html += '<div class="serie-item"><span class="serie-num" aria-hidden="true">' + (i + 1) + '</span>' +
+        '<input class="control mono" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="' + (i < n - 1 ? 'next' : 'done') + '"' +
+        ' aria-label="Número de serie ' + (i + 1) + ' de ' + n + '" placeholder="Nro. de serie ' + (i + 1) + '" value="' + esc(seriesVals[i] || '') + '"></div>';
+    }
+    cont.innerHTML = html;
+  }
+  $('lista-series').addEventListener('input', function (e) {
+    if (e.target.tagName === 'INPUT') { e.target.classList.remove('err'); $('form-error').textContent = ''; }
+  });
+  $('lista-series').addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+    e.preventDefault();
+    var todos = Array.prototype.slice.call($('lista-series').querySelectorAll('input'));
+    var i = todos.indexOf(e.target);
+    if (i < todos.length - 1) todos[i + 1].focus(); else fObs.focus();
+  });
+
+  /* ---- Vencimiento (combo propio) ---- */
   function esOpcionVenc(v) {
     var t = String(v || '').trim().toLowerCase();
     return opcionesVenc().filter(function (o) { return o.trim().toLowerCase() === t; })[0] || null;
-  }
-  function esSerie(v) { return String(v || '').trim() !== '' && !esOpcionVenc(v); }
-  function evaluarVenc() {
-    fVenc.classList.toggle('mono', esSerie(fVenc.value));
-    if (esSerie(fVenc.value)) {
-      fCant.value = '1';
-      fCant.readOnly = true;
-      $('cant-ayuda').hidden = false;
-      quitarError(fCant);
-    } else if (fCant.readOnly) {
-      fCant.readOnly = false;
-      $('cant-ayuda').hidden = true;
-    }
   }
   function abrirOpcionesVenc() {
     var ul = $('opciones-venc');
@@ -928,10 +993,9 @@
     if (!li) return;
     fVenc.value = opcionesVenc()[Number(li.getAttribute('data-i'))];
     cerrarOpcionesVenc();
-    evaluarVenc();
     fObs.focus({ preventScroll: true });
   });
-  fVenc.addEventListener('input', function () { evaluarVenc(); if (!$('opciones-venc').hidden) cerrarOpcionesVenc(); });
+  fVenc.addEventListener('input', function () { if (!$('opciones-venc').hidden) cerrarOpcionesVenc(); });
   fVenc.addEventListener('keydown', function (e) { if (e.key === 'Escape') cerrarOpcionesVenc(); });
 
   document.addEventListener('pointerdown', function (e) {
@@ -970,7 +1034,10 @@
   function limpiarForm() {
     fSku.value = ''; fNombre.value = ''; fCant.value = ''; fVenc.value = ''; fObs.value = '';
     fCant.readOnly = false; $('cant-ayuda').hidden = true;
-    form.sel = null; form.skuAuto = false; form.nombreAuto = false;
+    form.sel = null; form.skuAuto = false; form.nombreAuto = false; form.casillaFijaAntes = false;
+    chkSerie.checked = false; $('check-serie').classList.remove('fija');
+    seriesVals = []; $('lista-series').innerHTML = '';
+    $('bloque-venc').hidden = false; $('bloque-series').hidden = true;
     [fSku, fNombre, fCant, fVenc, fObs].forEach(function (c) { c.classList.remove('err'); });
     $('form-error').textContent = '';
     $('obs-contador').textContent = '0/' + CFG.MAX_OBSERVACIONES;
@@ -988,6 +1055,7 @@
 
   /* ---- Guardar artículo ---- */
   function claveDup(sku, venc) { return normSku(sku) + '|' + String(venc || '').trim().toLowerCase(); }
+  function normSerie(v) { return String(v || '').trim().toUpperCase(); }
 
   $('form-art').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -1007,31 +1075,70 @@
     }
     var cant = Number(cantTxt);
     if (!/^\d+$/.test(cantTxt) || cant < 1) return mostrarError('La cantidad debe ser un número entero mayor o igual a 1.', fCant);
-
-    var vencTxt = fVenc.value.trim();
-    var opcion = esOpcionVenc(vencTxt);
-    var venc = opcion || vencTxt;
-    var serie = esSerie(vencTxt);
-    if (serie) cant = 1;
     var obs = fObs.value.trim().slice(0, CFG.MAX_OBSERVACIONES);
-    var k = claveDup(sku, venc);
-    var existente = REGISTROS.filter(function (r) { return r.id !== form.editId && claveDup(r.sku, r.venc) === k; })[0];
+    var nombreCat = CATALOGO[sku].nombre;
 
-    if (!existente) {
+    /* --- Con número de serie: una fila por unidad, cantidad 1 --- */
+    if (chkSerie.checked) {
+      if (cant > MAX_SERIES) return mostrarError('Con número de serie se pueden cargar hasta ' + MAX_SERIES + ' unidades por vez.', fCant);
+      var cajas = Array.prototype.slice.call($('lista-series').querySelectorAll('input'));
+      var series = cajas.map(function (c) { return c.value.trim(); });
+      var vacia = series.indexOf('');
+      if (vacia >= 0) return mostrarError('Falta el número de serie ' + (vacia + 1) + ' de ' + series.length + '.', cajas[vacia]);
+      for (var i = 0; i < series.length; i++) {
+        for (var j = 0; j < i; j++) {
+          if (normSerie(series[i]) === normSerie(series[j])) return mostrarError('El número de serie ' + series[i] + ' está repetido (cajas ' + (j + 1) + ' y ' + (i + 1) + ').', cajas[i]);
+        }
+      }
+      var yaCargadas = REGISTROS.filter(function (r) {
+        return r.id !== form.editId && r.sku === sku && r.serie && series.some(function (x) { return normSerie(x) === normSerie(r.serie); });
+      }).map(function (r) { return r.serie; });
+      if (yaCargadas.length) {
+        return aviso('Número de serie repetido', (yaCargadas.length === 1 ? 'Este número de serie ya fue ingresado' : 'Estos números de serie ya fueron ingresados') +
+          ' para este artículo: ' + yaCargadas.join(', ') + '.');
+      }
       guardando = true;
-      var p = form.editId ? actualizarRegistro(form.editId, { sku: sku, nombre: CATALOGO[sku].nombre, cantidad: cant, venc: venc, obs: obs })
-        : agregarRegistro({ sku: sku, nombre: CATALOGO[sku].nombre, cantidad: cant, venc: venc, obs: obs });
-      return p.then(function (r) {
-        var edit = !!form.editId;
-        limpiarForm(); renderRegistros(r.id);
-        toast(edit ? 'Registro actualizado' : 'Artículo guardado', null, 1400);
+      var editId = form.editId;
+      var edit = REGISTROS.filter(function (r) { return r.id === editId; })[0];
+      var p;
+      if (edit && edit.serie && series.length === 1) {
+        p = actualizarRegistro(editId, { sku: sku, nombre: nombreCat, cantidad: 1, venc: '', serie: series[0], obs: obs }).then(function (r) { return [r]; });
+      } else {
+        p = (editId ? borrarRegistro(editId) : Promise.resolve()).then(function () {
+          return series.reduce(function (acc, sr) {
+            return acc.then(function (lista) {
+              return agregarRegistro({ sku: sku, nombre: nombreCat, cantidad: 1, venc: '', serie: sr, obs: obs }).then(function (r) { lista.push(r); return lista; });
+            });
+          }, Promise.resolve([]));
+        });
+      }
+      return p.then(function (lista) {
+        limpiarForm(); renderRegistros(lista[lista.length - 1].id);
+        huboCambio();
+        toast(editId ? 'Registro actualizado' : (lista.length === 1 ? 'Artículo guardado' : lista.length + ' unidades guardadas, una por número de serie'), null, 1800);
         fSku.focus();
       }).finally(function () { guardando = false; });
     }
 
-    if (serie) {
-      return aviso('Número de serie repetido', 'Este número de serie ya fue ingresado para este artículo.');
+    /* --- Sin número de serie --- */
+    var vencTxt = fVenc.value.trim();
+    var venc = esOpcionVenc(vencTxt) || vencTxt;
+    var k = claveDup(sku, venc);
+    var existente = REGISTROS.filter(function (r) { return r.id !== form.editId && !r.serie && claveDup(r.sku, r.venc) === k; })[0];
+
+    if (!existente) {
+      guardando = true;
+      var datos = { sku: sku, nombre: nombreCat, cantidad: cant, venc: venc, serie: '', obs: obs };
+      var p2 = form.editId ? actualizarRegistro(form.editId, datos) : agregarRegistro(datos);
+      return p2.then(function (r) {
+        var ed = !!form.editId;
+        limpiarForm(); renderRegistros(r.id);
+        huboCambio();
+        toast(ed ? 'Registro actualizado' : 'Artículo guardado', null, 1400);
+        fSku.focus();
+      }).finally(function () { guardando = false; });
     }
+
     return abrirModal({
       titulo: 'Artículo ya ingresado',
       texto: 'Este artículo fue ingresado anteriormente, ¿desea sumar esta cantidad al artículo anterior?',
@@ -1045,12 +1152,10 @@
       if (obs) existente.obs = (existente.obs ? existente.obs + ' / ' + obs : obs).slice(0, CFG.MAX_OBSERVACIONES);
       var editId = form.editId;
       return DB.put('registros', existente).then(function () {
-        if (!editId) return;
-        return DB.del('registros', editId).then(function () {
-          REGISTROS = REGISTROS.filter(function (r) { return r.id !== editId; });
-        });
+        if (editId) return borrarRegistro(editId);
       }).then(function () {
         limpiarForm(); renderRegistros(existente.id);
+        huboCambio();
         toast('Cantidad sumada: ahora ' + existente.cantidad, null, 1800);
         fSku.focus();
       }).finally(function () { guardando = false; });
@@ -1060,7 +1165,7 @@
   function agregarRegistro(d) {
     SESION.seq = (SESION.seq || 0) + 1;
     var ahora = fechaHora();
-    var r = { id: SESION.id + '-' + SESION.seq, sesionId: SESION.id, seq: SESION.seq, sku: d.sku, nombre: d.nombre, cantidad: d.cantidad, venc: d.venc, obs: d.obs, creado: ahora, actualizado: ahora };
+    var r = { id: SESION.id + '-' + SESION.seq, sesionId: SESION.id, seq: SESION.seq, sku: d.sku, nombre: d.nombre, cantidad: d.cantidad, venc: d.venc || '', serie: d.serie || '', obs: d.obs, creado: ahora, actualizado: ahora };
     return DB.put('sesiones', SESION).then(function () { return DB.put('registros', r); }).then(function () { REGISTROS.push(r); return r; });
   }
   function actualizarRegistro(id, d) {
@@ -1068,6 +1173,11 @@
     if (!r) return Promise.reject(new Error('registro'));
     Object.assign(r, d, { actualizado: fechaHora() });
     return DB.put('registros', r).then(function () { return r; });
+  }
+  function borrarRegistro(id) {
+    return DB.del('registros', id).then(function () {
+      REGISTROS = REGISTROS.filter(function (r) { return r.id !== id; });
+    });
   }
 
   /* ---- Lista de registros ---- */
@@ -1085,7 +1195,8 @@
         '<div class="fila-nombre">' + esc(r.nombre) + '</div>' +
         '<div class="fila-datos"><span class="mono">' + esc(r.sku) + '</span>' +
         '<span>Cant.: <span class="fila-cant">' + r.cantidad + '</span></span>' +
-        (r.venc ? '<span class="mono-num">' + esc(r.venc) + '</span>' : '') +
+        (r.serie ? '<span>N.° serie: <span class="mono">' + esc(r.serie) + '</span></span>' : '') +
+        (r.venc ? '<span>' + esc(r.venc) + '</span>' : '') +
         (r.obs ? '<span class="fila-obs">' + esc(r.obs) + '</span>' : '') +
         '</div></li>';
     }).join('');
@@ -1133,7 +1244,8 @@
     return '<div class="resumen"><b>' + esc(r.nombre) + '</b>' +
       '<span>SKU: <span class="mono">' + esc(r.sku) + '</span></span>' +
       '<span>Cantidad: <span class="mono">' + r.cantidad + '</span></span>' +
-      (r.venc ? '<span>Vencimiento / Nro. de serie: ' + esc(r.venc) + '</span>' : '') +
+      (r.serie ? '<span>Nro. de serie: <span class="mono">' + esc(r.serie) + '</span></span>' : '') +
+      (r.venc ? '<span>Vencimiento: ' + esc(r.venc) + '</span>' : '') +
       (r.obs ? '<span>Observaciones: ' + esc(r.obs) + '</span>' : '') +
       '<span class="texto-sec" style="text-align:left">Última modificación: ' + esc(r.actualizado) + '</span></div>';
   }
@@ -1164,6 +1276,7 @@
             REGISTROS = REGISTROS.filter(function (x) { return x.id !== r.id; });
             if (form.editId === r.id) limpiarForm();
             renderRegistros();
+            huboCambio();
             cerrarModal(null);
             toast('Registro borrado', null, 1400);
           });
@@ -1183,13 +1296,24 @@
     fCant.value = String(r.cantidad);
     fObs.value = r.obs || '';
     $('obs-contador').textContent = fObs.value.length + '/' + CFG.MAX_OBSERVACIONES;
-    evaluarVenc();
-    fCant.value = String(r.cantidad);
+    if (r.serie) {
+      // una fila con número de serie es una unidad: se edita su número, la cantidad queda en 1
+      fCant.value = '1'; fCant.readOnly = true;
+      $('cant-ayuda').textContent = 'Cada unidad con número de serie es una fila: la cantidad queda en 1.';
+      $('cant-ayuda').hidden = false;
+      seriesVals = [r.serie];
+      chkSerie.checked = true;
+      alCambiarSerie();
+    }
+    ajustarCasillaSerie();
     $('aviso-edicion').hidden = false;
     $('btn-guardar').textContent = 'Guardar cambios';
     $('btn-cancelar-ed').hidden = false;
     $('form-art').scrollIntoView({ block: 'start', behavior: 'smooth' });
-    setTimeout(function () { (fCant.readOnly ? fVenc : fCant).focus({ preventScroll: true }); }, 250);
+    setTimeout(function () {
+      var destino = r.serie ? $('lista-series').querySelector('input') : fCant;
+      if (destino) destino.focus({ preventScroll: true });
+    }, 250);
   }
 
   /* ================= Planilla (filas comunes para Drive y Excel) ================= */
@@ -1207,7 +1331,7 @@
       [],
       ['SKU', 'Nombre', 'Cantidad', 'Observaciones', 'Vencimiento/Nro. de Serie'].map(function (t) { return { v: t, negrita: true }; })
     ];
-    regs.forEach(function (r) { filas.push([r.sku, r.nombre, { v: r.cantidad, tipo: 'n' }, r.obs || '', r.venc || '']); });
+    regs.forEach(function (r) { filas.push([r.sku, r.nombre, { v: r.cantidad, tipo: 'n' }, r.obs || '', r.serie || r.venc || '']); });
     return filas;
   }
   function nombreBase(s) {
@@ -1237,30 +1361,108 @@
   }
   function subir(sesionId, estado) {
     return DB.get('sesiones', sesionId).then(function (s) {
+      var version = (SESION && SESION.id === sesionId ? SESION.version : s.version) || 0;
       return DB.registrosDe(sesionId).then(function (regs) {
         regs.sort(function (a, b) { return a.seq - b.seq; });
-        var lista = regs.map(function (r) { return { sku: r.sku, nombre: r.nombre, cantidad: r.cantidad, obs: r.obs || '', venc: r.venc || '' }; });
+        var lista = regs.map(function (r) { return { sku: r.sku, nombre: r.nombre, cantidad: r.cantidad, obs: r.obs || '', venc: r.serie || r.venc || '' }; });
         return API.guardar(CFG.api_url, CLAVE, datosSesionParaDrive(s), lista, estado).then(function (res) {
-          return DB.get('sesiones', sesionId).then(function (s2) {
+          var destino = (SESION && SESION.id === sesionId) ? Promise.resolve(SESION) : DB.get('sesiones', sesionId);
+          return destino.then(function (s2) {
+            if (!s2) return res;   // eliminada mientras se guardaba
             if (res.control) s2.control = res.control;
             s2.drive = { estado: estado === 'PARCIAL' ? 'parcial' : 'ok', url: res.url || '', carpeta: res.carpeta || '', fecha: fechaHora() };
+            s2.versionSubida = Math.max(s2.versionSubida || 0, version);
             if (estado !== 'PARCIAL') s2.lineas = regs.length;
-            return DB.put('sesiones', s2).then(function () { if (SESION && SESION.id === s2.id) SESION.drive = s2.drive; return res; });
+            return DB.put('sesiones', s2).then(function () { return res; });
           });
         });
       });
     });
   }
 
-  function respaldoDrive() {
-    if (!REGISTROS.length) { aviso('Sin artículos', 'Todavía no hay artículos cargados para respaldar.'); return; }
-    modalEspera('Guardando respaldo...', 'Enviando los artículos cargados al Drive.');
-    subir(SESION.id, 'PARCIAL').then(function (res) {
+  /* ================= Sincronización en línea con el Sheets =================
+     Cada cambio (agregar, sumar, editar, borrar, personas) sube la sesión completa al Drive.
+     Los cambios seguidos se juntan en un solo envío y nunca hay dos envíos a la vez de la misma sesión. */
+  var SYNC = { timer: null, enVuelo: null, estado: 'ok', error: '' };
+  var ESPERA_SYNC = 1200;
+
+  function pendienteSync(s) { return !!s && (s.version || 0) > (s.versionSubida || 0); }
+  function huboCambio() {
+    if (!SESION) return;
+    SESION.version = (SESION.version || 0) + 1;
+    SESION.lineas = REGISTROS.length;
+    DB.put('sesiones', SESION);
+    programarSync(ESPERA_SYNC);
+  }
+  function programarSync(ms) {
+    clearTimeout(SYNC.timer);
+    SYNC.timer = setTimeout(sincronizar, ms);
+    pintarSync();
+  }
+  function sincronizar() {
+    clearTimeout(SYNC.timer);
+    if (SYNC.enVuelo) return SYNC.enVuelo.then(function () { return sincronizar(); });
+    if (!SESION || !pendienteSync(SESION)) { pintarSync(); return Promise.resolve(true); }
+    var id = SESION.id;
+    SYNC.estado = 'guardando'; pintarSync();
+    SYNC.enVuelo = subir(id, 'PARCIAL').then(function () {
+      SYNC.estado = 'ok'; SYNC.error = '';
+      return true;
+    }, function (e) {
+      SYNC.estado = 'error'; SYNC.error = API.mensaje(e);
+      if (e.codigo === 'clave') manejarErrorFondo(e);
+      return false;
+    }).then(function (ok) {
+      SYNC.enVuelo = null;
+      if (SESION && SESION.id === id && pendienteSync(SESION)) programarSync(ok ? 200 : 20000);   // más cambios, o reintento
+      pintarSync();
+      return ok;
+    });
+    return SYNC.enVuelo;
+  }
+  function pintarSync() {
+    var b = $('btn-sync');
+    if (!b) return;
+    if (!SESION) { b.hidden = true; return; }
+    b.hidden = false;
+    var pend = pendienteSync(SESION), est, txt, ico;
+    if (SYNC.estado === 'guardando') { est = 'guardando'; txt = 'Guardando en el Drive...'; ico = 'nubeSubir'; }
+    else if (pend && SYNC.estado === 'error') { est = 'error'; txt = 'Hay cambios sin guardar en el Drive'; ico = 'alerta'; }
+    else if (pend) { est = 'guardando'; txt = 'Cambios por guardar en el Drive'; ico = 'nubeSubir'; }
+    else { est = 'ok'; txt = 'Todo guardado en el Drive'; ico = 'nubeOk'; }
+    if (b.dataset.estado !== est || b.dataset.ico !== ico) {
+      b.dataset.estado = est; b.dataset.ico = ico;
+      b.innerHTML = ICONOS.svg(ico);
+    }
+    b.setAttribute('aria-label', txt);
+    b.title = txt;
+  }
+  window.addEventListener('online', function () { if (SESION && pendienteSync(SESION)) programarSync(300); });
+  $('btn-sync').addEventListener('click', estadoSync);
+
+  function estadoSync() {
+    var pend = SESION && pendienteSync(SESION);
+    var texto = !pend
+      ? 'Todo lo cargado está guardado en la planilla del Drive.'
+      : (SYNC.estado === 'error'
+        ? 'Hay cambios que todavía no llegaron al Drive (' + SYNC.error + ') Siguen guardados en este celular y se reintenta solo.'
+        : 'Se están guardando los últimos cambios en el Drive.');
+    abrirModal({
+      titulo: 'Guardado en línea',
+      texto: texto,
+      botones: pend ? [{ texto: 'Guardar ahora', clase: 'btn-marino', icono: 'nubeSubir', valor: 'ya' }, { texto: 'Cerrar', valor: null }]
+                    : [{ texto: 'Cerrar', clase: 'btn-marino', valor: null }]
+    }).then(function (v) { if (v === 'ya') guardarAhora(); });
+  }
+
+  function guardarAhora() {
+    if (!SESION) return;
+    if (!pendienteSync(SESION) && !SYNC.enVuelo) { toast('Todo está guardado en el Drive', null, 2000); return; }
+    modalEspera('Guardando...', 'Enviando los cambios al Drive.');
+    sincronizar().then(function (ok) {
       cerrarModal(null);
-      toast('Respaldo guardado en el Drive (' + (res.carpeta || 'carpeta') + ')', null, 2600);
-    }).catch(function (e) {
-      cerrarModal(null);
-      aviso('No se pudo guardar el respaldo', API.mensaje(e) + ' Los artículos siguen guardados en este celular.');
+      if (ok !== false && !pendienteSync(SESION)) toast('Guardado en el Drive', null, 2000);
+      else aviso('No se pudo guardar', (SYNC.error || 'Sin conexión.') + ' Los artículos siguen guardados en este celular y se reintenta solo.');
     });
   }
 
@@ -1278,7 +1480,10 @@
         if (!SESION.drive || SESION.drive.estado !== 'ok') SESION.drive = { estado: 'pendiente' };
         else SESION.drive.estado = 'pendiente';
         var id = SESION.id;
+        clearTimeout(SYNC.timer);
+        var enVuelo = SYNC.enVuelo || Promise.resolve();
         return DB.put('sesiones', SESION).then(function () { return DB.del('meta', 'sesionAbierta'); })
+          .then(function () { return enVuelo; })
           .then(function () { return subirFinal(id, false); });
       });
   }
@@ -1313,9 +1518,12 @@
     reintentando = true;
     DB.todos('sesiones').then(function (ss) {
       var pend = ss.filter(function (s) { return s.estado === 'finalizada' && (!s.drive || s.drive.estado !== 'ok'); });
-      return pend.reduce(function (p, s) {
+      var parciales = ss.filter(function (s) { return s.estado === 'abierta' && pendienteSync(s) && !(SESION && SESION.id === s.id); });
+      return parciales.reduce(function (p, s) {
+        return p.then(function () { return subir(s.id, 'PARCIAL').catch(function () {}); });
+      }, Promise.resolve()).then(function () { return pend.reduce(function (p, s) {
         return p.then(function () { return subir(s.id, 'FINALIZADA').catch(function () {}); });
-      }, Promise.resolve()).then(function () { if (pend.length && !$('p1').hidden) renderFinalizados(); });
+      }, Promise.resolve()); }).then(function () { if ((pend.length || parciales.length) && !$('p1').hidden) renderFinalizados(); });
     }).finally(function () { reintentando = false; });
   }
 
@@ -1371,7 +1579,7 @@
       { texto: 'Volver a la pantalla principal', icono: 'casa', fn: volverInicio },
       { texto: 'Agregar o quitar personas', icono: 'personas', fn: cambiarPersonas },
       { texto: 'Finalizar inventario del sector', icono: 'bandera', fn: finalizar },
-      { texto: 'Guardar respaldo en el Drive', icono: 'nubeSubir', fn: respaldoDrive },
+      { texto: 'Guardar ahora en el Drive', icono: 'nubeSubir', fn: guardarAhora },
       { texto: 'Descargar respaldo en Excel', icono: 'descargar', fn: function () { descargarExcel(SESION.id); } },
       { sep: true },
       { tema: true },

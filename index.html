@@ -103,6 +103,7 @@ window.addEventListener('resize', ajustarEscala);
       <span class="barra-sector" id="barra-sector"></span>
       <span class="barra-personas" id="barra-personas"></span>
     </button>
+    <button class="btn-icono btn-sync" id="btn-sync" type="button" data-estado="ok" aria-label="Todo guardado en el Drive" hidden></button>
     <span class="barra-cuenta" id="barra-cuenta" aria-label="Registros cargados">0</span>
     <button class="btn-icono" id="btn-menu-p2" type="button" aria-label="Menú" aria-haspopup="menu" data-icono="menu"></button>
   </header>
@@ -134,23 +135,35 @@ window.addEventListener('resize', ajustarEscala);
         <ul id="sugerencias" class="desplegable" role="listbox" hidden></ul>
       </div>
 
-      <div class="campo">
-        <label for="f-cant">Cantidad</label>
-        <div class="input-wrap">
-          <input id="f-cant" class="control mono" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next" placeholder=" ">
-          <button class="limpiar-campo" type="button" data-campo="f-cant" aria-label="Borrar la cantidad" data-icono="x"></button>
+      <div class="fila-cantidad">
+        <div class="campo campo-cant">
+          <label for="f-cant">Cantidad</label>
+          <div class="input-wrap">
+            <input id="f-cant" class="control mono" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" enterkeyhint="next" placeholder=" ">
+            <button class="limpiar-campo" type="button" data-campo="f-cant" aria-label="Borrar la cantidad" data-icono="x"></button>
+          </div>
         </div>
-        <p id="cant-ayuda" class="ayuda" hidden>Número de serie: la cantidad queda fija en 1.</p>
+        <label class="check-serie" id="check-serie">
+          <input type="checkbox" id="f-tiene-serie">
+          <span>Tiene nro. de serie</span>
+        </label>
       </div>
+      <p id="cant-ayuda" class="ayuda" hidden></p>
 
-      <div class="campo campo-combo">
-        <label for="f-venc">Vencimiento / Nro. de serie</label>
+      <div class="campo campo-combo" id="bloque-venc">
+        <label for="f-venc">Vencimiento</label>
         <div class="combo">
           <input id="f-venc" class="control" type="text" autocomplete="off" spellcheck="false" enterkeyhint="next"
-                 placeholder="Elegir o escribir nro. de serie" aria-controls="opciones-venc">
+                 placeholder="Elegir vencimiento" aria-controls="opciones-venc">
           <button id="btn-venc" class="combo-btn" type="button" aria-label="Ver opciones de vencimiento" aria-expanded="false" data-icono="caret"></button>
         </div>
         <ul id="opciones-venc" class="desplegable" role="listbox" hidden></ul>
+      </div>
+
+      <div class="campo" id="bloque-series" hidden>
+        <span class="etiqueta">Números de serie <span class="texto-sec">(uno por unidad)</span></span>
+        <p id="series-ayuda" class="ayuda" hidden></p>
+        <div id="lista-series" class="lista-series"></div>
       </div>
 
       <div class="campo">

@@ -16,7 +16,8 @@ Ingresar la **clave del inventario** que da el encargado (o abrir el link que se
 ## 3. Cargar artículos
 1. Escribir el **SKU**, o buscar por **Nombre del producto** (con dos o más palabras sueltas, en cualquier orden) y tocar el artículo en la lista.
 2. Escribir la **Cantidad**.
-3. **Vencimiento / Nro. de serie** (opcional): tocar la flecha para elegir un rango de vencimiento, o escribir el número de serie del equipo. Con número de serie, la cantidad queda fija en 1.
+3. **Tiene nro. de serie:** si el artículo lleva número de serie, la casilla sale marcada sola (y no se puede destildar). Aparece una caja por unidad: completar el número de serie de cada una. No se puede guardar con cajas vacías.
+   Sin número de serie: en **Vencimiento** (opcional) tocar la flecha para elegir el rango.
 4. **Observaciones** (opcional).
 5. Tocar **Guardar artículo**.
 
@@ -26,6 +27,8 @@ Ingresar la **clave del inventario** que da el encargado (o abrir el link que se
 - Para **corregir o borrar** un artículo de la lista: **mantener pulsada la fila** un momento.
 
 ## 4. Terminar el sector
+Todo lo que se carga se va guardando solo en el Drive. La **nube** de arriba muestra si está todo guardado (verde) o si hay cambios pendientes (ámbar).
+
 Menú **☰** → **Finalizar inventario del sector** → **Finalizar**.
 La planilla se guarda sola en el Drive. Esperar el mensaje **"Inventario guardado"**.
 

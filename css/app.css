@@ -313,6 +313,29 @@ html[data-theme="light"] .barra-sector { color: var(--azul-relleno); }
   flex: none; margin-left: auto; min-height: var(--tactil); padding: 10px 18px;
   background: var(--borrar); color: #FFFFFF; font-size: 16px;
 }
+.fila-cantidad { display: flex; align-items: flex-end; gap: var(--e3); }
+.campo-cant { flex: 0 1 160px; min-width: 110px; }
+.check-serie {
+  flex: 1 1 auto; display: flex; align-items: center; gap: 10px;
+  min-height: var(--tactil); padding: 0 12px; border-radius: var(--r-campo);
+  background: var(--azul-suave); font-size: 15px; font-weight: 600; cursor: pointer;
+  user-select: none; -webkit-user-select: none;
+}
+.check-serie input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--azul-relleno); }
+.check-serie.fija { background: var(--alerta-suave); }
+.etiqueta { font-size: 14px; font-weight: 600; color: var(--texto-sec); }
+.lista-series { display: flex; flex-direction: column; gap: 8px; }
+.serie-item { display: flex; align-items: center; gap: 8px; }
+.serie-num {
+  flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--azul-suave-2); color: var(--texto); font-family: var(--mono); font-size: 14px; font-weight: 700;
+}
+.serie-item .control { flex: 1; min-width: 0; }
+.btn-sync[data-estado="ok"] { color: var(--ok); }
+.btn-sync[data-estado="guardando"] { color: var(--azul); }
+.btn-sync[data-estado="guardando"] .ico { animation: latir 1.2s ease-in-out infinite; }
+.btn-sync[data-estado="error"] { color: var(--alerta); background: var(--alerta-suave); }
+@keyframes latir { 50% { opacity: .35; } }
 .form-botones { display: flex; flex-direction: column; gap: var(--e2); }
 
 /* Desplegables propios (sugerencias y combo) */

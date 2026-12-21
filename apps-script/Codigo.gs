@@ -50,7 +50,7 @@ function doPost(e) {
     if (p.accion === 'datos') return json_(leerDatos_());
     if (p.accion === 'estado') return json_({ ok: true, sesiones: leerRegistro_() });
     if (p.accion === 'iniciar') return json_(conLock_(function () { return iniciar_(p); }));
-    if (p.accion === 'guardar') return json_(conLock_(function () { return guardar_(p); }));
+    if (p.accion === 'guardar') return json_(guardar_(p));
     if (p.accion === 'reabrir') return json_(conLock_(function () { return reabrir_(p); }));
     if (p.accion === 'eliminar') return json_(conLock_(function () { return eliminar_(p); }));
     return json_({ ok: false, error: 'accion' });
@@ -64,6 +64,8 @@ function json_(o) {
 }
 
 // ---------- Lectura de "Datos" ----------
+function sinTildes_(s) { return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+
 function columna_(hoja) {
   if (!hoja) return [];
   var n = hoja.getLastRow();
@@ -76,23 +78,29 @@ function columna_(hoja) {
 function leerDatos_() {
   var ss = SpreadsheetApp.openById(DATOS_ID);
 
-  // Articulos: columnas detectadas por el encabezado de la fila 1 (SKU, Nombre y, si existe, Marca).
-  // Sin encabezado reconocible: A = SKU, B = Nombre, C = Marca.
+  // Articulos: columnas detectadas por el encabezado de la fila 1 (SKU, Nombre, Marca y "Nro de Serie").
+  // "Nro de Serie" dice "Identificado" (nro. de serie obligatorio) o "No Identificado".
+  // Sin encabezado reconocible: A = SKU, B = Nombre, C = Marca, D = Nro de Serie.
   var articulos = [];
   var ha = ss.getSheetByName('Articulos');
   if (ha && ha.getLastRow() > 0) {
-    var nc = Math.max(3, ha.getLastColumn());
+    var nc = Math.max(4, ha.getLastColumn());
     var valores = ha.getRange(1, 1, ha.getLastRow(), nc).getDisplayValues();
-    var cab = valores[0].map(function (v) { return String(v).trim().toLowerCase(); });
-    var cSku = cab.indexOf('sku'), cNom = cab.indexOf('nombre'), cMarca = cab.indexOf('marca');
+    var cab = valores[0].map(function (v) { return sinTildes_(v).trim().toLowerCase(); });
+    var buscar = function (f) { for (var i = 0; i < cab.length; i++) { if (f(cab[i])) return i; } return -1; };
+    var cSku = buscar(function (c) { return c === 'sku'; });
+    var cNom = buscar(function (c) { return c === 'nombre'; });
+    var cMarca = buscar(function (c) { return c === 'marca'; });
+    var cSerie = buscar(function (c) { return c.indexOf('serie') >= 0 || c.indexOf('identific') >= 0; });
     var conEncabezado = cSku >= 0 && cNom >= 0;
-    if (!conEncabezado) { cSku = 0; cNom = 1; cMarca = 2; }
+    if (!conEncabezado) { cSku = 0; cNom = 1; cMarca = 2; cSerie = 3; }
     valores.forEach(function (r, i) {
       if (i === 0 && conEncabezado) return;
       var sku = String(r[cSku]).trim(), nombre = String(r[cNom]).trim();
       if (!sku || !nombre) return;
       var marca = cMarca >= 0 ? String(r[cMarca] || '').trim() : '';
-      articulos.push(marca ? [sku, nombre, marca] : [sku, nombre]);
+      var ident = cSerie >= 0 && sinTildes_(r[cSerie]).trim().toLowerCase() === 'identificado' ? 1 : 0;
+      articulos.push([sku, nombre, marca, ident]);
     });
   }
 
@@ -175,21 +183,28 @@ function iniciar_(p) {
   return { ok: true, control: control, url: res.url, carpeta: res.carpeta };
 }
 
+/* Se llama con cada cambio (sincronización en línea). La planilla de la sesión se escribe sin bloquear a los
+   demás equipos: el lock solo protege el registro. La app manda los cambios de una sesión de a uno. */
 function guardar_(p) {
   var s = p.sesion || {};
   if (!idValido_(s.id)) return { ok: false, error: 'sesion' };
   var estado = p.estado === 'PARCIAL' ? 'PARCIAL' : 'FINALIZADA';
-  var r = leerSesion_(s.id);
-  if (!r) {   // sesión empezada antes de este registro: se agrega con el control que le toca
-    r = { id: s.id, ubicacion: s.ubicacion, sector: s.sector, inicio: s.inicio || '', control: Number(s.control) || siguienteControl_(delMismoSector_(s)), archivo: '' };
-  }
-  r.personas = personasDe_(s);
-  r.encargado = s.encargado || '';
-  r.estado = estado === 'PARCIAL' ? 'EN CURSO' : 'FINALIZADA';
+  var r = conLock_(function () {
+    var x = leerSesion_(s.id);
+    if (!x) {   // sesión empezada antes de este registro: se agrega con el control que le toca
+      x = { id: s.id, ubicacion: s.ubicacion, sector: s.sector, inicio: s.inicio || '', control: Number(s.control) || siguienteControl_(delMismoSector_(s)), archivo: '' };
+    }
+    x.personas = personasDe_(s);
+    x.encargado = s.encargado || '';
+    x.estado = estado === 'PARCIAL' ? 'EN CURSO' : 'FINALIZADA';
+    escribirSesion_(x);
+    return x;
+  });
   var res = escribirPlanilla_(r, s, p.registros || [], estado);
-  r.archivo = res.archivoId;
-  escribirSesion_(r);
-  return { ok: true, url: res.url, nombre: res.nombre, carpeta: res.carpeta, control: r.control };
+  if (r.archivo !== res.archivoId) {
+    conLock_(function () { var x = leerSesion_(s.id) || r; x.archivo = res.archivoId; escribirSesion_(x); });
+  }
+  return { ok: true, url: res.url, nombre: res.nombre, carpeta: res.carpeta, control: r.control, filas: (p.registros || []).length };
 }
 
 function reabrir_(p) {
@@ -295,7 +310,8 @@ function escribirPlanilla_(r, s, regs, estado) {
 // Ejecutar esta función una vez para dar los permisos y comprobar que lee "Datos".
 function probar() {
   var d = leerDatos_();
-  Logger.log('Artículos: ' + d.articulos.length + ' · con marca: ' + d.articulos.filter(function (a) { return a[2]; }).length);
+  Logger.log('Artículos: ' + d.articulos.length + ' · con marca: ' + d.articulos.filter(function (a) { return a[2]; }).length +
+    ' · identificados (con nro. de serie): ' + d.articulos.filter(function (a) { return a[3]; }).length);
   Logger.log('Nombres: ' + d.nombres.length + ' · Encargados: ' + d.encargados.length + ' · Vencimientos: ' + d.vencimientos.length);
   d.ubicaciones.forEach(function (u) {
     Logger.log(u.nombre + ' → ' + (u.deposito || 'SIN CARPETA ASIGNADA') + ' · ' + u.sectores.length + ' sectores');
