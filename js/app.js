@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.5.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.5.1', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var CATALOGO = {};           // SKU normalizado -> {sku, nombre}
@@ -1481,6 +1481,17 @@
       (pendiente ? '<span class="fila-pend">Sin guardar en el Drive</span>' : '') +
       '</div></li>';
   }
+  /* Se ven 7 filas y media (la media fila avisa que hay más); después la lista desliza por dentro */
+  var FILAS_VISIBLES = 7.5;
+  function ajustarAltoLista(ul) {
+    var filas = ul.querySelectorAll('.fila');
+    if (filas.length <= FILAS_VISIBLES) { ul.style.maxHeight = 'none'; return; }
+    var enteras = Math.floor(FILAS_VISIBLES);
+    var base = filas[0].offsetTop;
+    var alto = filas[enteras].offsetTop - base + filas[enteras].offsetHeight * (FILAS_VISIBLES - enteras);
+    ul.style.maxHeight = Math.round(alto + 2) + 'px';
+  }
+  window.addEventListener('resize', function () { if (!$('p2').hidden) ajustarAltoLista($('lista-registros')); });
   function renderRegistros(resaltarId) {
     var ul = $('lista-registros');
     $('barra-cuenta').textContent = REGISTROS.length;
@@ -1492,6 +1503,7 @@
     var orden = REGISTROS.slice().sort(function (a, b) { return b.seq - a.seq; });
     var scroll = ul.scrollTop;
     ul.innerHTML = orden.map(function (r) { return filaHtml(r, esPendiente(r, SESION), true); }).join('');
+    ajustarAltoLista(ul);
     ul.scrollTop = scroll;
     if (resaltarId) {
       var li = ul.querySelector('[data-id="' + resaltarId + '"]');

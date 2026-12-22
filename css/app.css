@@ -397,7 +397,7 @@ html[data-theme="light"] .barra-sector { color: var(--azul-relleno); }
 }
 .lista-registros {
   list-style: none; margin: 0; padding: 2px;
-  max-height: calc(5 * 74px); overflow-y: auto;
+  max-height: calc(7.5 * 85px); overflow-y: auto;   /* la app ajusta el alto para que se vean 7 filas y media */
   display: flex; flex-direction: column; gap: 6px;
   border-radius: var(--r-item);
 }
@@ -509,5 +509,5 @@ html[data-theme="light"] .barra-sector { color: var(--azul-relleno); }
 
 /* Tablets */
 @media (min-width: 700px) {
-  .lista-registros { max-height: calc(6 * 74px); }
+  .lista-registros { max-height: calc(7.5 * 74px); }
 }
