@@ -3,14 +3,14 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.4.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.5.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var CATALOGO = {};           // SKU normalizado -> {sku, nombre}
   var INDICE = [];             // [{k: sku normalizado, t: texto normalizado, sku, nombre}]
   var SESION = null;           // sesión abierta
   var REGISTROS = [];          // registros de la sesión abierta
-  var form = { sel: null, skuAuto: false, nombreAuto: false, editId: null };
+  var form = { sel: null, textoElegido: null, editId: null };
   var guardando = false;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -673,7 +673,8 @@
     var p = abrirModal({
       titulo: titulo,
       html: '<p>' + esc(texto) + '</p><div class="campo"><label for="f-clave-admin">Clave de administrador</label>' +
-        '<input id="f-clave-admin" class="control" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done"></div>' +
+        '<div class="input-wrap"><input id="f-clave-admin" class="control" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">' +
+        '<button class="ver-clave" type="button" data-campo="f-clave-admin" aria-label="Mostrar la clave" aria-pressed="false">' + ICONOS.svg('ojo') + '</button></div></div>' +
         '<p id="clave-admin-error" class="msg-error"></p>',
       enFila: true,
       botones: [
@@ -1018,57 +1019,45 @@
     aviso('Sector ' + SESION.sector + ' · ' + SESION.ubicacion, SESION.sectorDesc || 'Sin descripción.');
   });
 
-  /* ---- SKU y nombre (bidireccional), con listas de sugerencias ---- */
-  var fSku = $('f-sku'), fNombre = $('f-nombre'), fCant = $('f-cant'), fVenc = $('f-venc'), fObs = $('f-obs');
+  /* ---- Artículo: un solo campo para buscar por SKU o por nombre (o marca) ---- */
+  var fArt = $('f-art'), fCant = $('f-cant'), fVenc = $('f-venc'), fObs = $('f-obs');
+  var LISTA = { ul: $('sugerencias'), limite: 0, activa: -1 };
 
-  /* Cada lista recuerda qué se buscó y cuántos resultados se muestran ("Cargar más" suma otra tanda) */
-  var LISTAS = {
-    nombre: { ul: $('sugerencias'), input: fNombre, limite: 0, activa: -1, buscar: buscarNombre },
-    sku: { ul: $('sugerencias-sku'), input: fSku, limite: 0, activa: -1, buscar: buscarSku }
-  };
-
-  function buscarNombre(texto, limite) {
-    var toks = normTexto(texto).split(' ').filter(Boolean);
-    var res = [];
-    if (!toks.length) return { res: res, mas: false };
-    for (var i = 0; i < INDICE.length && res.length <= limite; i++) {
-      var t = INDICE[i].t, ok = true;
-      for (var j = 0; j < toks.length; j++) { if (t.indexOf(toks[j]) < 0) { ok = false; break; } }
-      if (ok) res.push(INDICE[i]);
-    }
-    return { res: res.slice(0, limite), mas: res.length > limite };
-  }
-  function buscarSku(texto, limite) {
+  /* Primero el SKU exacto, después los SKU que empiezan igual y después las coincidencias por palabras */
+  function buscarArticulos(texto, limite) {
     var q = normSku(texto).toLowerCase();
-    var inicio = [], contiene = [];
-    if (!q) return { res: [], mas: false };
+    var toks = normTexto(String(texto).replace(/·/g, ' ')).split(' ').filter(Boolean);
+    if (!toks.length) return { res: [], mas: false };
+    var exacto = CATALOGO[q.toUpperCase()];
+    var res = exacto ? [{ k: exacto.sku, nombre: exacto.nombre, marca: exacto.marca }] : [];
+    var prefijo = [], porTexto = [];
     for (var i = 0; i < INDICE.length; i++) {
-      var k = INDICE[i].k.toLowerCase();
-      var p = k.indexOf(q);
-      if (p === 0 && k === q) inicio.unshift(INDICE[i]);
-      else if (p === 0) { if (inicio.length <= limite) inicio.push(INDICE[i]); }
-      else if (p > 0 && contiene.length <= limite) contiene.push(INDICE[i]);
-
+      var it = INDICE[i], k = it.k.toLowerCase();
+      if (k === q) continue;
+      if (q && k.indexOf(q) === 0) { if (prefijo.length <= limite) prefijo.push(it); continue; }
+      if (porTexto.length > limite) continue;
+      var ok = true;
+      for (var j = 0; j < toks.length; j++) { if (it.t.indexOf(toks[j]) < 0) { ok = false; break; } }
+      if (ok) porTexto.push(it);
     }
-    var todo = inicio.concat(contiene);
+    var todo = res.concat(prefijo, porTexto);
     return { res: todo.slice(0, limite), mas: todo.length > limite };
   }
 
-  function mostrarLista(nombre, conservarLimite) {
-    var L = LISTAS[nombre];
-    var v = L.input.value;
-    var minimo = nombre === 'sku' ? 2 : 2;
-    if ((nombre === 'sku' ? normSku(v) : normTexto(v)).length < minimo) { cerrarLista(nombre); return; }
+  function mostrarLista(conservarLimite) {
+    var L = LISTA;
+    var v = fArt.value;
+    if (normTexto(v).length < 2 && !CATALOGO[normSku(v)]) { cerrarLista(); return; }
     if (!conservarLimite) L.limite = CFG.MAX_SUGERENCIAS;
     var scroll = L.ul.scrollTop;
-    var r = L.buscar(v, L.limite);
+    var r = buscarArticulos(v, L.limite);
     L.activa = -1;
     if (!r.res.length) {
       L.ul.innerHTML = '<li class="opcion-vacia">Sin coincidencias en el catálogo</li>';
     } else {
       L.ul.innerHTML = r.res.map(function (a, i) {
         var elegido = form.sel === a.k;
-        return '<li class="opcion' + (elegido ? ' activa' : '') + '" role="option" id="sug-' + nombre + '-' + i + '" data-sku="' + esc(a.k) + '" aria-selected="' + elegido + '">' +
+        return '<li class="opcion' + (elegido ? ' activa' : '') + '" role="option" id="sug-' + i + '" data-sku="' + esc(a.k) + '" aria-selected="' + elegido + '">' +
           '<span class="opcion-nombre">' + esc(a.nombre) + '</span>' +
           '<span class="opcion-linea"><span class="opcion-sku">' + esc(a.k) + '</span>' +
           (a.marca ? '<span class="opcion-marca">' + esc(a.marca) + '</span>' : '') + '</span></li>';
@@ -1079,106 +1068,80 @@
     }
     L.ul.hidden = false;
     if (conservarLimite) L.ul.scrollTop = scroll;
-    L.input.setAttribute('aria-expanded', 'true');
+    fArt.setAttribute('aria-expanded', 'true');
   }
-  function cerrarLista(nombre) {
-    var L = LISTAS[nombre];
-    L.ul.hidden = true;
-    L.input.setAttribute('aria-expanded', 'false');
-    L.input.removeAttribute('aria-activedescendant');
+  function cerrarLista() {
+    LISTA.ul.hidden = true;
+    fArt.setAttribute('aria-expanded', 'false');
+    fArt.removeAttribute('aria-activedescendant');
   }
-  function cerrarSugerencias() { cerrarLista('nombre'); cerrarLista('sku'); }
+  function cerrarSugerencias() { cerrarLista(); }
+
+  /* Debajo del campo se muestra el artículo elegido (SKU, nombre y marca) */
+  function pintarElegido() {
+    var el = $('art-elegido');
+    var a = form.sel && CATALOGO[form.sel];
+    if (!a) { el.hidden = true; el.innerHTML = ''; return; }
+    el.innerHTML = ICONOS.svg('check') + '<span><span class="mono elegido-sku">' + esc(a.sku) + '</span> · ' + esc(a.nombre) +
+      (a.marca ? ' · <span class="elegido-marca">' + esc(a.marca) + '</span>' : '') + '</span>';
+    el.hidden = false;
+  }
 
   function elegirArticulo(k) {
     var a = CATALOGO[k];
     if (!a) return;
     form.sel = k;
-    fSku.value = k; form.skuAuto = true;
-    fNombre.value = a.nombre; form.nombreAuto = false;
-    cerrarSugerencias();
-    quitarError(fSku); quitarError(fNombre);
+    fArt.value = a.nombre;
+    form.textoElegido = fArt.value;
+    cerrarLista();
+    quitarError(fArt);
+    pintarElegido();
     ajustarCasillaSerie();
     fCant.focus();
   }
 
-  Object.keys(LISTAS).forEach(function (nombre) {
-    var L = LISTAS[nombre];
-    // pointerdown + preventDefault: se elige antes de que el campo pierda el foco
-    L.ul.addEventListener('pointerdown', function (e) { e.preventDefault(); });
-    L.ul.addEventListener('click', function (e) {
-      if (e.target.closest('[data-mas]')) {
-        L.limite += CFG.MAX_SUGERENCIAS;
-        mostrarLista(nombre, true);
-        L.input.focus({ preventScroll: true });
-        return;
-      }
-      var li = e.target.closest('.opcion');
-      if (li) elegirArticulo(li.getAttribute('data-sku'));
-    });
-    L.input.addEventListener('keydown', function (e) {
-      var items = L.ul.querySelectorAll('.opcion');
-      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !L.ul.hidden && items.length) {
-        e.preventDefault();
-        L.activa = (L.activa + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-        items.forEach(function (it, i) { it.setAttribute('aria-selected', i === L.activa ? 'true' : 'false'); });
-        L.input.setAttribute('aria-activedescendant', items[L.activa].id);
-        items[L.activa].scrollIntoView({ block: 'nearest' });
-      } else if (e.key === 'Escape') cerrarLista(nombre);
-    });
+  // pointerdown + preventDefault: se elige antes de que el campo pierda el foco
+  LISTA.ul.addEventListener('pointerdown', function (e) { e.preventDefault(); });
+  LISTA.ul.addEventListener('click', function (e) {
+    if (e.target.closest('[data-mas]')) {
+      LISTA.limite += CFG.MAX_SUGERENCIAS;
+      mostrarLista(true);
+      fArt.focus({ preventScroll: true });
+      return;
+    }
+    var li = e.target.closest('.opcion');
+    if (li) elegirArticulo(li.getAttribute('data-sku'));
   });
 
-  fSku.addEventListener('input', function () {
-    form.skuAuto = false;
-    var k = normSku(fSku.value);
-    if (k && CATALOGO[k]) {
-      form.sel = k;
-      fNombre.value = CATALOGO[k].nombre;
-      form.nombreAuto = true;
-      cerrarLista('nombre');
-      mostrarLista('sku');   // sigue mostrando otros SKU parecidos (ej.: 32791 y 32791-F)
-    } else {
-      if (form.sel) {
-        var previo = CATALOGO[form.sel];
-        form.sel = null;
-        if (form.nombreAuto || (previo && fNombre.value === previo.nombre)) fNombre.value = '';
-        form.nombreAuto = false;
-      }
-      mostrarLista('sku');
-    }
-    quitarError(fSku);
+  fArt.addEventListener('input', function () {
+    var k = normSku(fArt.value);
+    if (k && CATALOGO[k]) form.sel = k;                         // SKU exacto: queda elegido sin cambiar lo escrito
+    else if (fArt.value !== form.textoElegido) form.sel = null;  // se cambió el texto del artículo elegido
+    quitarError(fArt);
+    pintarElegido();
+    mostrarLista();   // con un SKU exacto igual muestra los parecidos (ej.: 32791 y 32791-F)
     ajustarCasillaSerie();
   });
-  fSku.addEventListener('keydown', function (e) {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    var L = LISTAS.sku, items = L.ul.querySelectorAll('.opcion');
-    if (form.sel) fCant.focus();
-    else if (!L.ul.hidden && items.length) elegirArticulo(items[Math.max(L.activa, 0)].getAttribute('data-sku'));
-    else if (fSku.value.trim()) mostrarError('No hay ningún artículo con ese SKU. Buscarlo por nombre.', fNombre);
-    else fNombre.focus();
-  });
-  fSku.addEventListener('blur', function () { fSku.value = normSku(fSku.value); });
-
-  fNombre.addEventListener('input', function () {
-    form.nombreAuto = false;
-    if (form.sel && fNombre.value !== CATALOGO[form.sel].nombre) {
-      form.sel = null;
-      fSku.value = ''; form.skuAuto = false;   // el SKU era del artículo anterior
+  fArt.addEventListener('focus', function () { if (!form.sel && fArt.value && LISTA.ul.hidden) mostrarLista(); });
+  fArt.addEventListener('keydown', function (e) {
+    var items = LISTA.ul.querySelectorAll('.opcion');
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !LISTA.ul.hidden && items.length) {
+      e.preventDefault();
+      LISTA.activa = (LISTA.activa + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items.forEach(function (it, i) { it.setAttribute('aria-selected', i === LISTA.activa ? 'true' : 'false'); });
+      fArt.setAttribute('aria-activedescendant', items[LISTA.activa].id);
+      items[LISTA.activa].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Escape') {
+      cerrarLista();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!LISTA.ul.hidden && items.length && (LISTA.activa >= 0 || !form.sel)) elegirArticulo(items[Math.max(LISTA.activa, 0)].getAttribute('data-sku'));
+      else if (form.sel) { cerrarLista(); fCant.focus(); }
+      else if (fArt.value.trim()) mostrarError('No hay ningún artículo con ese SKU o nombre.', fArt);
     }
-    quitarError(fNombre);
-    mostrarLista('nombre');
-    ajustarCasillaSerie();
-  });
-  fNombre.addEventListener('focus', function () { if (!form.sel && fNombre.value && LISTAS.nombre.ul.hidden) mostrarLista('nombre'); });
-  fNombre.addEventListener('keydown', function (e) {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    var L = LISTAS.nombre, items = L.ul.querySelectorAll('.opcion');
-    if (!L.ul.hidden && items.length) elegirArticulo(items[Math.max(L.activa, 0)].getAttribute('data-sku'));
-    else if (form.sel) fCant.focus();
   });
 
-  /* ---- Botón X para borrar lo escrito en SKU, nombre y cantidad ---- */
+  /* ---- Botón X para borrar lo escrito en el artículo y la cantidad ---- */
   document.querySelectorAll('.limpiar-campo').forEach(function (b) {
     b.addEventListener('pointerdown', function (e) { e.preventDefault(); });
     b.addEventListener('click', function () {
@@ -1190,8 +1153,23 @@
     });
   });
   document.addEventListener('focusin', function (e) {
-    if (e.target !== fSku) cerrarLista('sku');
-    if (e.target !== fNombre) cerrarLista('nombre');
+    if (e.target !== fArt) cerrarLista();
+  });
+
+  /* ---- Ojito para mostrar u ocultar las claves ---- */
+  document.addEventListener('pointerdown', function (e) {
+    if (e.target.closest && e.target.closest('.ver-clave')) e.preventDefault();
+  });
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('.ver-clave');
+    if (!b) return;
+    var inp = $(b.getAttribute('data-campo'));
+    var mostrarla = inp.type === 'password';
+    inp.type = mostrarla ? 'text' : 'password';
+    b.innerHTML = ICONOS.svg(mostrarla ? 'ojoTachado' : 'ojo');
+    b.setAttribute('aria-pressed', mostrarla ? 'true' : 'false');
+    b.setAttribute('aria-label', mostrarla ? 'Ocultar la clave' : 'Mostrar la clave');
+    inp.focus();
   });
 
   /* ---- Cantidad ---- */
@@ -1312,8 +1290,7 @@
   document.addEventListener('pointerdown', function (e) {
     if (!e.target.closest) return;
     if (!e.target.closest('.campo-combo')) cerrarOpcionesVenc();
-    if (!e.target.closest('.campo-sugerencias')) cerrarLista('nombre');
-    if (!e.target.closest('.fila-sku')) cerrarLista('sku');
+    if (!e.target.closest('.fila-sku')) cerrarLista();
   });
 
   /* ---- Observaciones ---- */
@@ -1343,13 +1320,14 @@
   }
 
   function limpiarForm() {
-    fSku.value = ''; fNombre.value = ''; fCant.value = ''; fVenc.value = ''; fObs.value = '';
+    fArt.value = ''; fCant.value = ''; fVenc.value = ''; fObs.value = '';
     fCant.readOnly = false; $('cant-ayuda').hidden = true;
-    form.sel = null; form.skuAuto = false; form.nombreAuto = false; form.casillaFijaAntes = false;
+    form.sel = null; form.textoElegido = null; form.casillaFijaAntes = false;
+    pintarElegido();
     chkSerie.checked = false; $('check-serie').classList.remove('fija');
     seriesVals = []; $('lista-series').innerHTML = '';
     $('bloque-venc').hidden = false; $('bloque-series').hidden = true;
-    [fSku, fNombre, fCant, fVenc, fObs].forEach(function (c) { c.classList.remove('err'); });
+    [fArt, fCant, fVenc, fObs].forEach(function (c) { c.classList.remove('err'); });
     $('form-error').textContent = '';
     $('obs-contador').textContent = '0/' + CFG.MAX_OBSERVACIONES;
     cerrarSugerencias(); cerrarOpcionesVenc();
@@ -1361,8 +1339,8 @@
     $('btn-guardar').textContent = 'Guardar artículo';
     $('btn-cancelar-ed').hidden = true;
   }
-  $('btn-limpiar').addEventListener('click', function () { limpiarForm(); fSku.focus(); });
-  $('btn-cancelar-ed').addEventListener('click', function () { limpiarForm(); fSku.focus(); });
+  $('btn-limpiar').addEventListener('click', function () { limpiarForm(); fArt.focus(); });
+  $('btn-cancelar-ed').addEventListener('click', function () { limpiarForm(); fArt.focus(); });
 
   /* ---- Guardar artículo ---- */
   function claveDup(sku, venc) { return normSku(sku) + '|' + String(venc || '').trim().toLowerCase(); }
@@ -1376,14 +1354,12 @@
 
   function guardarArticulo() {
     cerrarSugerencias(); cerrarOpcionesVenc();
-    [fSku, fNombre, fCant].forEach(function (c) { c.classList.remove('err'); });
-    var sku = normSku(fSku.value), nombre = fNombre.value.trim(), cantTxt = fCant.value.trim();
-    if (!sku) return mostrarError('Falta el SKU.', fSku);
-    if (!nombre) return mostrarError('Falta el nombre del producto.', fNombre);
+    [fArt, fCant].forEach(function (c) { c.classList.remove('err'); });
+    var cantTxt = fCant.value.trim();
+    if (!fArt.value.trim()) return mostrarError('Falta el artículo: escribir el SKU o el nombre.', fArt);
+    if (!form.sel || !CATALOGO[form.sel]) return mostrarError('Seleccionar un artículo de la lista.', fArt);
+    var sku = form.sel;
     if (!cantTxt) return mostrarError('Falta la cantidad.', fCant);
-    if (!form.sel || form.sel !== sku || !CATALOGO[sku] || CATALOGO[sku].nombre !== nombre) {
-      return mostrarError('Seleccionar un artículo de la lista.', fNombre);
-    }
     var cant = Number(cantTxt);
     if (!/^\d+$/.test(cantTxt) || cant < 1) return mostrarError('La cantidad debe ser un número entero mayor o igual a 1.', fCant);
     var obs = fObs.value.trim().slice(0, CFG.MAX_OBSERVACIONES);
@@ -1427,7 +1403,7 @@
         limpiarForm(); renderRegistros(lista[lista.length - 1].id);
         huboCambio();
         toast(editId ? 'Registro actualizado' : (lista.length === 1 ? 'Artículo guardado' : lista.length + ' unidades guardadas, una por número de serie'), null, 1800);
-        fSku.focus();
+        fArt.focus();
       }).finally(function () { guardando = false; });
     }
 
@@ -1446,7 +1422,7 @@
         limpiarForm(); renderRegistros(r.id);
         huboCambio();
         toast(ed ? 'Registro actualizado' : 'Artículo guardado', null, 1400);
-        fSku.focus();
+        fArt.focus();
       }).finally(function () { guardando = false; });
     }
 
@@ -1469,7 +1445,7 @@
         limpiarForm(); renderRegistros(existente.id);
         huboCambio();
         toast('Cantidad sumada: ahora ' + existente.cantidad, null, 1800);
-        fSku.focus();
+        fArt.focus();
       }).finally(function () { guardando = false; });
     });
   }
@@ -1617,9 +1593,10 @@
   function editarRegistro(r) {
     limpiarForm();
     form.editId = r.id;
-    form.sel = r.sku; form.skuAuto = false; form.nombreAuto = true;
-    fSku.value = r.sku;
-    fNombre.value = r.nombre;
+    form.sel = r.sku;
+    fArt.value = r.nombre;
+    form.textoElegido = fArt.value;
+    pintarElegido();
     fVenc.value = r.venc || '';
     fCant.value = String(r.cantidad);
     fObs.value = r.obs || '';

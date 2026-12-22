@@ -53,7 +53,10 @@ window.addEventListener('resize', ajustarEscala);
     <p class="texto-sec">Ingresar la clave del inventario. Se pide una sola vez en cada celular.</p>
     <div class="campo">
       <label for="f-clave">Clave del inventario</label>
-      <input id="f-clave" class="control" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+      <div class="input-wrap">
+        <input id="f-clave" class="control" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done">
+        <button class="ver-clave" type="button" data-campo="f-clave" aria-label="Mostrar la clave" aria-pressed="false" data-icono="ojo"></button>
+      </div>
     </div>
     <p id="clave-error" class="msg-error" role="alert"></p>
     <button id="btn-clave" class="btn btn-marino btn-full" type="button">Guardar</button>
@@ -114,26 +117,17 @@ window.addEventListener('resize', ajustarEscala);
 
       <div class="fila-sku">
         <div class="campo campo-sku">
-          <label for="f-sku">SKU</label>
+          <label for="f-art">SKU / Nombre del artículo</label>
           <div class="input-wrap">
-            <input id="f-sku" class="control mono mayus" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" enterkeyhint="next" placeholder=" "
-                   role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias-sku">
-            <button class="limpiar-campo" type="button" data-campo="f-sku" aria-label="Borrar el SKU" data-icono="x"></button>
+            <input id="f-art" class="control" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" placeholder=" "
+                   role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias">
+            <button class="limpiar-campo" type="button" data-campo="f-art" aria-label="Borrar lo escrito" data-icono="x"></button>
           </div>
         </div>
-        <button id="btn-limpiar" class="btn btn-limpiar" type="button" aria-label="Limpiar todos los campos" data-icono="escoba"><span>Limpiar</span></button>
-        <ul id="sugerencias-sku" class="desplegable" role="listbox" hidden></ul>
-      </div>
-
-      <div class="campo campo-sugerencias">
-        <label for="f-nombre">Nombre del producto</label>
-        <div class="input-wrap">
-          <input id="f-nombre" class="control" type="text" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder=" "
-                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="sugerencias">
-          <button class="limpiar-campo" type="button" data-campo="f-nombre" aria-label="Borrar el nombre del producto" data-icono="x"></button>
-        </div>
+        <button id="btn-limpiar" class="btn btn-limpiar" type="button" aria-label="Limpiar todos los campos" title="Limpiar todos los campos" data-icono="escoba"></button>
         <ul id="sugerencias" class="desplegable" role="listbox" hidden></ul>
       </div>
+      <p id="art-elegido" class="art-elegido" aria-live="polite" hidden></p>
 
       <div class="fila-cantidad">
         <div class="campo campo-cant">

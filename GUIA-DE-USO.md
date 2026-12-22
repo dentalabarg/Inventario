@@ -14,7 +14,7 @@ Ingresar la **clave del inventario** que da el encargado (o abrir el link que se
    - Si el sector ya se controló, la app pregunta si se quiere hacer un nuevo control (2.°, 3.°...).
 
 ## 3. Cargar artículos
-1. Escribir el **SKU**, o buscar por **Nombre del producto** (con dos o más palabras sueltas, en cualquier orden) y tocar el artículo en la lista.
+1. En **SKU / Nombre del artículo** escribir el SKU o palabras del nombre (o la marca), en cualquier orden, y tocar el artículo en la lista. Debajo aparece en verde el artículo elegido.
 2. Escribir la **Cantidad**.
 3. **Tiene nro. de serie:** si el artículo lleva número de serie, la casilla sale marcada sola (y no se puede destildar). Aparece una caja por unidad: completar el número de serie de cada una. No se puede guardar con cajas vacías.
    Sin número de serie: en **Vencimiento** (opcional) tocar la flecha para elegir el rango.
@@ -22,7 +22,7 @@ Ingresar la **clave del inventario** que da el encargado (o abrir el link que se
 5. Tocar **Guardar artículo**.
 
 - Si el artículo ya se cargó con el mismo vencimiento, la app pregunta si se quiere **sumar** la cantidad.
-- El botón rojo **Limpiar** borra todos los campos; la **x** dentro de cada campo borra solo ese campo.
+- El botón rojo con la **escoba** borra todos los campos; la **x** dentro de cada campo borra solo ese campo.
 - Al escribir parte del SKU o del nombre aparece una lista: se puede bajar para ver más y, si hay muchos resultados, tocar **Cargar más resultados**.
 - Para **corregir o borrar** un artículo de la lista: **mantener pulsada la fila** un momento.
 

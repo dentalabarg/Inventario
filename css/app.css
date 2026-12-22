@@ -308,11 +308,27 @@ html[data-theme="light"] .barra-sector { color: var(--azul-relleno); }
   background: var(--alerta-suave); color: var(--alerta); font-weight: 700; font-size: 14px;
 }
 .fila-sku { position: relative; display: flex; align-items: flex-end; gap: var(--e3); }
-.campo-sku { position: static; flex: 1 1 auto; min-width: 0; max-width: 280px; }
+.campo-sku { position: static; flex: 1 1 auto; min-width: 0; }
 .btn-limpiar {
-  flex: none; margin-left: auto; min-height: var(--tactil); padding: 10px 18px;
-  background: var(--borrar); color: #FFFFFF; font-size: 16px;
+  flex: none; width: var(--tactil); min-height: var(--tactil); padding: 0;
+  background: var(--borrar); color: #FFFFFF;
 }
+.art-elegido {
+  margin: -4px 0 0; display: flex; align-items: flex-start; gap: 8px;
+  padding: 8px 12px; border-radius: var(--r-item);
+  background: var(--ok-suave); color: var(--texto); font-size: 14px; line-height: 1.35;
+}
+.art-elegido .ico { color: var(--ok); width: 18px; height: 18px; margin-top: 1px; }
+.elegido-sku { font-weight: 700; color: var(--azul); }
+.elegido-marca { color: var(--texto-sec); font-weight: 600; }
+.ver-clave {
+  position: absolute; right: 2px; top: 2px; bottom: 2px; width: 46px;
+  display: grid; place-items: center; border: none; background: transparent; color: var(--texto-sec);
+  border-radius: 0 calc(var(--r-campo) - 2px) calc(var(--r-campo) - 2px) 0;
+}
+.ver-clave[aria-pressed="true"] { color: var(--azul); }
+.ver-clave:focus-visible { outline: 2px solid var(--azul); outline-offset: -2px; }
+.input-wrap .control[type="password"], .input-wrap .control#f-clave, .input-wrap .control#f-clave-admin { padding-right: 50px; }
 .fila-cantidad { display: flex; align-items: flex-end; gap: var(--e3); }
 .campo-cant { flex: 0 1 160px; min-width: 110px; }
 .check-serie {
@@ -381,7 +397,7 @@ html[data-theme="light"] .barra-sector { color: var(--azul-relleno); }
 }
 .lista-registros {
   list-style: none; margin: 0; padding: 2px;
-  height: calc(5 * 74px); overflow-y: auto; overscroll-behavior: contain;
+  max-height: calc(5 * 74px); overflow-y: auto;
   display: flex; flex-direction: column; gap: 6px;
   border-radius: var(--r-item);
 }
@@ -493,5 +509,5 @@ html[data-theme="light"] .barra-sector { color: var(--azul-relleno); }
 
 /* Tablets */
 @media (min-width: 700px) {
-  .lista-registros { height: calc(6 * 74px); }
+  .lista-registros { max-height: calc(6 * 74px); }
 }

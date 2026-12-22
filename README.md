@@ -28,6 +28,8 @@ Celular (app en GitHub Pages)  ──►  Apps Script (con clave)  ──►  Dr
 - **Panel de administrador** (⚙ → Panel de administrador, con la clave de administrador): lista todos los sectores con su estado, personas, último cambio y cantidad de líneas, con filtros por ubicación y estado. Permite **Ver**, **Cerrar sector** (por ejemplo, si quien lo cargaba no vino) y **Eliminar** (borra el registro y la planilla). Si alguien tenía ese sector abierto, su celular avisa que el administrador lo cerró o eliminó y deja de cargar; lo que no llegó al Drive queda en el celular, marcado en color, y se puede descargar en Excel.
 - Las filas en color **ámbar** en la lista de carga todavía no llegaron al Drive.
 - Un sector en curso se puede **eliminar** desde la pantalla principal (X de su tarjeta): se borra lo cargado en el celular, su registro y su archivo del Drive (va a la papelera).
+- **Un solo campo para buscar el artículo** ("SKU / Nombre del artículo"): primero el SKU exacto, después los SKU que empiezan igual y después las coincidencias por palabras del nombre o la marca. En la planilla SKU y nombre siguen en columnas separadas.
+- Las claves se escriben ocultas, con un **ojito** para mostrarlas.
 - Se pueden elegir **varias personas** por sector y agregar o quitar personas durante el control (menú ☰).
 - Hay **un solo archivo por sesión**: el respaldo parcial y la versión final escriben sobre el mismo archivo (se busca por el ID de sesión). Reabrir un sector y volver a finalizar actualiza ese mismo archivo.
 - Si al finalizar no hay conexión, la sesión queda "Pendiente de guardar en Drive" y se reintenta sola al volver la conexión (o con el botón "Reintentar").
