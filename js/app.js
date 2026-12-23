@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.6.1', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.6.2', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var IMAGENES = { base: '', mapa: {} };   // fotos de los artículos (solo para reconocerlos)
@@ -636,12 +636,21 @@
       $('finalizados').hidden = !total;
       var link = $('link-finalizados');
       link.hidden = !total;
-      link.textContent = 'Sectores en este teléfono (' + total + ')' + (curso.length ? ' · ' + curso.length + ' en curso' : '');
+      link.classList.toggle('con-curso', curso.length > 0);
+      var titulo = curso.length
+        ? (curso.length === 1 ? '1 sector en curso' : curso.length + ' sectores en curso') + ' en este teléfono'
+        : (fin.length === 1 ? '1 sector finalizado' : fin.length + ' sectores finalizados') + ' en este teléfono';
+      var detalle = curso.length && fin.length
+        ? 'y ' + (fin.length === 1 ? '1 finalizado' : fin.length + ' finalizados') + ' · Tocar para ver'
+        : 'Tocar para ver';
+      link.innerHTML = '<span class="aviso-sect-ico">' + ICONOS.svg(curso.length ? 'lapiz' : 'nubeOk') + '</span>' +
+        '<span class="aviso-sect-txt"><b>' + esc(titulo) + '</b><span>' + esc(detalle) + '</span></span>' +
+        '<span class="aviso-sect-flecha">' + ICONOS.svg('flechaAbajo') + '</span>';
       ul.innerHTML = '';
       curso.concat(fin).forEach(function (s) {
         var li = document.createElement('li');
-        li.className = 'fin-item';
         var enCurso = s.estado === 'abierta';
+        li.className = 'fin-item' + (s.eliminadoAdmin ? '' : (enCurso ? ' en-curso' : ' cerrado'));
         var estado;
         if (s.eliminadoAdmin) {
           estado = '<span class="fin-estado pend">' + ICONOS.svg('alerta') + 'Eliminado por el administrador</span>';
@@ -685,6 +694,11 @@
       });
     });
   }
+
+  $('link-finalizados').addEventListener('click', function (e) {
+    e.preventDefault();
+    $('finalizados').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 
   function continuarSesion(id) {
     DB.get('sesiones', id).then(function (s) {
@@ -975,7 +989,7 @@
     if (!lista.length) { ul.innerHTML = '<li class="lista-vacia">No hay sectores con ese filtro.</li>'; return; }
     lista.forEach(function (x) {
       var li = document.createElement('li');
-      li.className = 'fin-item';
+      li.className = 'fin-item' + (x.estado === 'EN CURSO' ? ' en-curso' : ' cerrado');
       var estado = x.estado === 'EN CURSO'
         ? '<span class="fin-estado curso">' + ICONOS.svg('lapiz') + 'En curso</span>'
         : '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + (x.cerradoAdmin ? 'Cerrado por el administrador' : 'Finalizado') + '</span>';
