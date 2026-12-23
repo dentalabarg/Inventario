@@ -3,9 +3,10 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.5.1', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.6.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
+  var IMAGENES = { base: '', mapa: {} };   // fotos de los artículos (solo para reconocerlos)
   var CATALOGO = {};           // SKU normalizado -> {sku, nombre}
   var INDICE = [];             // [{k: sku normalizado, t: texto normalizado, sku, nombre}]
   var SESION = null;           // sesión abierta
@@ -224,6 +225,43 @@
     return (DATOS && DATOS.vencimientos || []).filter(function (v) { return v && v.charAt(0) !== '('; });
   }
 
+  /* Fotos: se piden aparte (no frenan la carga de las listas) y se guardan en el celular */
+  function traerImagenes() {
+    return API.imagenes(CFG.api_url, CLAVE).then(function (r) {
+      IMAGENES = { base: r.base || '', mapa: r.mapa || {} };
+      return DB.put('meta', IMAGENES, 'imagenes');
+    }).catch(function () {});
+  }
+  function urlImagen(sku) {
+    var m = IMAGENES.mapa[normSku(sku)];
+    if (!m) return '';
+    return /^https?:\/\//.test(m) ? m : IMAGENES.base + m;
+  }
+  function miniHtml(sku, clase) {
+    if (!IMAGENES.base) return '';   // todavía no hay fotos cargadas: no se muestra nada
+    var u = urlImagen(sku);
+    if (!u) return '<span class="mini mini-vacia ' + (clase || '') + '" aria-hidden="true">' + ICONOS.svg('foto') + '</span>';
+    return '<img class="mini ' + (clase || '') + '" src="' + esc(u) + '" alt="" loading="lazy" decoding="async" draggable="false"' +
+      ' onerror="fotoFallida(this)">';
+  }
+  /* Si la foto no carga, queda el mismo ícono gris que un artículo sin foto */
+  window.fotoFallida = function (img) {
+    var sp = document.createElement('span');
+    sp.className = img.className.replace('mini', 'mini mini-vacia');
+    sp.setAttribute('aria-hidden', 'true');
+    sp.innerHTML = ICONOS.svg('foto');
+    img.replaceWith(sp);
+  };
+  function ampliarFoto(sku, titulo) {
+    var u = urlImagen(sku);
+    if (!u) return;
+    abrirModal({
+      titulo: titulo || '',
+      html: '<img class="foto-grande" src="' + esc(u) + '" alt="' + esc(titulo || '') + '"><p class="texto-sec mono" style="text-align:center">' + esc(sku) + '</p>',
+      botones: [{ texto: 'Cerrar', clase: 'btn-marino', valor: null }]
+    });
+  }
+
   function traerDatos() {
     return API.datos(CFG.api_url, CLAVE).then(function (d) {
       delete d.ok;
@@ -252,17 +290,19 @@
           return DB.put('meta', CLAVE, 'clave');
         }
       })
+      .then(function () { return DB.get('meta', 'imagenes'); })
+      .then(function (im) { if (im && im.mapa) IMAGENES = im; })
       .then(function () { return DB.get('meta', 'datos'); })
       .then(function (d) {
         if (d) { DATOS = d; prepararCatalogo(); }
         if (!CLAVE) { pantallaClave(); return; }
         if (DATOS) {
           continuarInicio();
-          traerDatos().then(function () { refrescarListasVisibles(); }).catch(manejarErrorFondo);
+          traerDatos().then(function () { refrescarListasVisibles(); traerImagenes(); }).catch(manejarErrorFondo);
           return;
         }
         $('cargando-texto').textContent = 'Cargando listas y catálogo...';
-        return traerDatos().then(continuarInicio).catch(function (e) {
+        return traerDatos().then(function () { traerImagenes(); return continuarInicio(); }).catch(function (e) {
           if (e.codigo === 'clave') { pantallaClave('La clave guardada no es válida. Ingresarla de nuevo.'); return; }
           errorInicial(API.mensaje(e));
         });
@@ -320,7 +360,7 @@
     }).then(function () {
       mostrar('cargando');
       $('cargando-texto').textContent = 'Cargando listas y catálogo...';
-      return traerDatos().then(continuarInicio).catch(function (e) { errorInicial(API.mensaje(e)); });
+      return traerDatos().then(function () { traerImagenes(); return continuarInicio(); }).catch(function (e) { errorInicial(API.mensaje(e)); });
     }).catch(function (e) {
       err.textContent = API.mensaje(e);
       if (e.codigo === 'clave') { $('f-clave').classList.add('err'); $('f-clave').select(); }
@@ -1057,10 +1097,11 @@
     } else {
       L.ul.innerHTML = r.res.map(function (a, i) {
         var elegido = form.sel === a.k;
-        return '<li class="opcion' + (elegido ? ' activa' : '') + '" role="option" id="sug-' + i + '" data-sku="' + esc(a.k) + '" aria-selected="' + elegido + '">' +
+        return '<li class="opcion opcion-foto' + (elegido ? ' activa' : '') + '" role="option" id="sug-' + i + '" data-sku="' + esc(a.k) + '" aria-selected="' + elegido + '">' +
+          miniHtml(a.k) + '<span class="opcion-texto">' +
           '<span class="opcion-nombre">' + esc(a.nombre) + '</span>' +
           '<span class="opcion-linea"><span class="opcion-sku">' + esc(a.k) + '</span>' +
-          (a.marca ? '<span class="opcion-marca">' + esc(a.marca) + '</span>' : '') + '</span></li>';
+          (a.marca ? '<span class="opcion-marca">' + esc(a.marca) + '</span>' : '') + '</span></span></li>';
       }).join('') +
       (r.mas
         ? '<li class="opcion-mas"><button type="button" class="btn btn-fantasma btn-chico btn-full" data-mas="1">Cargar más resultados</button></li>'
@@ -1082,8 +1123,10 @@
     var el = $('art-elegido');
     var a = form.sel && CATALOGO[form.sel];
     if (!a) { el.hidden = true; el.innerHTML = ''; return; }
-    el.innerHTML = ICONOS.svg('check') + '<span><span class="mono elegido-sku">' + esc(a.sku) + '</span> · ' + esc(a.nombre) +
+    el.innerHTML = (urlImagen(a.sku) ? miniHtml(a.sku, 'mini-grande') : ICONOS.svg('check')) +
+      '<span><span class="mono elegido-sku">' + esc(a.sku) + '</span> · ' + esc(a.nombre) +
       (a.marca ? ' · <span class="elegido-marca">' + esc(a.marca) + '</span>' : '') + '</span>';
+    el.dataset.sku = a.sku;
     el.hidden = false;
   }
 
@@ -1471,7 +1514,8 @@
   /* ---- Lista de registros ---- */
   function esPendiente(r, s) { return (r.v || 0) > ((s && s.versionSubida) || 0); }
   function filaHtml(r, pendiente, conFoco) {
-    return '<li class="fila' + (pendiente ? ' sin-subir' : '') + '"' + (conFoco ? ' tabindex="0"' : '') + (r.id ? ' data-id="' + esc(r.id) + '"' : '') + '>' +
+    return '<li class="fila' + (pendiente ? ' sin-subir' : '') + '"' + (conFoco ? ' tabindex="0"' : '') + (r.id ? ' data-id="' + esc(r.id) + '"' : '') + ' data-sku="' + esc(r.sku) + '">' +
+      miniHtml(r.sku) + '<div class="fila-texto">' +
       '<div class="fila-nombre">' + esc(r.nombre) + '</div>' +
       '<div class="fila-datos"><span class="mono">' + esc(r.sku) + '</span>' +
       '<span>Cant.: <span class="fila-cant">' + r.cantidad + '</span></span>' +
@@ -1479,7 +1523,7 @@
       (r.venc ? '<span>' + esc(r.venc) + '</span>' : '') +
       (r.obs ? '<span class="fila-obs">' + esc(r.obs) + '</span>' : '') +
       (pendiente ? '<span class="fila-pend">Sin guardar en el Drive</span>' : '') +
-      '</div></li>';
+      '</div></div></li>';
   }
   /* Se ven 7 filas y media (la media fila avisa que hay más); después la lista desliza por dentro */
   var FILAS_VISIBLES = 7.5;
@@ -1492,6 +1536,16 @@
     ul.style.maxHeight = Math.round(alto + 2) + 'px';
   }
   window.addEventListener('resize', function () { if (!$('p2').hidden) ajustarAltoLista($('lista-registros')); });
+  ['art-elegido', 'lista-registros', 'ver-lista'].forEach(function (id) {
+    $(id).addEventListener('click', function (e) {
+      var img = e.target.closest && e.target.closest('img.mini');
+      if (!img || this.dataset.ignorarClick) return;
+      var cont = img.closest('[data-sku]');
+      if (!cont) return;
+      var sku = cont.getAttribute('data-sku');
+      ampliarFoto(sku, CATALOGO[normSku(sku)] ? CATALOGO[normSku(sku)].nombre : '');
+    });
+  });
   function renderRegistros(resaltarId) {
     var ul = $('lista-registros');
     $('barra-cuenta').textContent = REGISTROS.length;
@@ -1539,6 +1593,8 @@
       li.classList.add('presionando');
       t = setTimeout(function () {
         var id = li.getAttribute('data-id');
+        ul.dataset.ignorarClick = '1';   // el click que sigue a la pulsación larga no agranda la foto
+        setTimeout(function () { delete ul.dataset.ignorarClick; }, 600);
         cancelar();
         vibrar(35);
         menuRegistro(id);
@@ -1851,9 +1907,12 @@
   function actualizarListas() {
     modalEspera('Actualizando...', 'Leyendo listas y catálogo del Drive.');
     traerDatos().then(function () {
+      return traerImagenes();
+    }).then(function () {
       cerrarModal(null);
       refrescarListasVisibles();
-      toast('Listas actualizadas (' + INDICE.length + ' artículos)', null, 2400);
+      if (SESION && !$('p2').hidden) renderRegistros();
+      toast('Listas actualizadas (' + INDICE.length + ' artículos, ' + Object.keys(IMAGENES.mapa).length + ' con foto)', null, 2400);
     }).catch(function (e) {
       cerrarModal(null);
       if (e.codigo === 'clave') { manejarErrorFondo(e); return; }

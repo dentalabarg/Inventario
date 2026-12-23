@@ -55,6 +55,7 @@ var API = (function () {
     estado: function (url, clave) { return llamar(url, { accion: 'estado', clave: clave }); },
     iniciar: function (url, clave, sesion, confirmar) { return llamar(url, { accion: 'iniciar', clave: clave, sesion: sesion, confirmar: !!confirmar }); },
     reabrir: function (url, clave, id, claveAdmin) { return llamar(url, { accion: 'reabrir', clave: clave, id: id, claveAdmin: claveAdmin }); },
+    imagenes: function (url, clave) { return llamar(url, { accion: 'imagenes', clave: clave }); },
     ver: function (url, clave, id) { return llamar(url, { accion: 'ver', clave: clave, id: id }); },
     admin: function (url, clave, claveAdmin) { return llamar(url, { accion: 'admin', clave: clave, claveAdmin: claveAdmin }); },
     cerrar: function (url, clave, id, claveAdmin) { return llamar(url, { accion: 'cerrar', clave: clave, id: id, claveAdmin: claveAdmin }); },

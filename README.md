@@ -71,6 +71,16 @@ En este repositorio, editar [`config.json`](config.json) y pegar la URL en `api_
 Repositorio → **Settings** → **Pages** → Source: *Deploy from a branch* → Branch: `main` / `(root)` → **Save**.
 A los pocos minutos queda en https://dentalabarg.github.io/Inventario/.
 
+## Fotos de los artículos
+
+Solo sirven para reconocer los artículos en la app (lista de búsqueda, artículo elegido y lista de cargados); no van a las planillas del inventario.
+
+- La lista de SKU y links de la web está en **Imagenes (inventario)** (carpeta Diciembre 2026): SKU · Link · Imagen · Estado · Huella.
+- En el Apps Script, la función **buscarImagenes** recorre los links, toma la foto principal de cada página (`og:image`) y completa Imagen y Estado. Trabaja en tandas de ~4 minutos y se vuelve a programar sola hasta terminar.
+- Estados: **ok** · **despublicado** (la página dice "El producto no existe") · **sin imagen** (no tiene foto, o tiene la genérica "Imagen en preparación", que se reconoce porque el mismo archivo se repite en muchos productos) · **sin link** · **error** (se reintenta con **reintentarErroresImagenes**).
+- Para corregir una foto a mano: pegar el link de la imagen en la columna Imagen y poner `ok` en Estado. En la app: menú → *Actualizar listas y catálogo*.
+- Para agregar productos nuevos: agregar filas con SKU y Link (Estado vacío) y volver a ejecutar buscarImagenes; solo procesa las filas con Estado vacío.
+
 ## Mantenimiento
 
 **Cambiar listas, sectores o artículos:** editar el archivo "Datos". En la app: menú → *Actualizar listas y catálogo* (también se actualiza sola cada vez que se abre con conexión).

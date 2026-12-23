@@ -35,6 +35,10 @@ var HOJAS_FIJAS = ['Articulos', 'Nombres', 'Encargados', 'Vencimientos'];
 
 var ZONA = 'America/Argentina/Buenos_Aires';
 
+// Fotos de los artículos (solo para reconocerlos en la app; no van a las planillas del inventario)
+var IMAGENES_ID = '1ynB-MEI1m435xBuCsAgXuxTOj0hwg6QZiChXrd90Wt0';   // "Imagenes (inventario)": SKU, Link, Imagen, Estado, Huella
+var IMAGENES_BASE = 'https://dentalab.com.ar/images/virtuemart/product/';
+
 // ---------- Entrada ----------
 function doGet() {
   return json_({ ok: true, servicio: 'Inventario Dentalab' });
@@ -53,6 +57,7 @@ function doPost(e) {
     if (p.accion === 'iniciar') return json_(conLock_(function () { return iniciar_(p); }));
     if (p.accion === 'guardar') return json_(guardar_(p));
     if (p.accion === 'ver') return json_(ver_(p));
+    if (p.accion === 'imagenes') return json_(leerImagenes_());
     if (p.accion === 'eliminar') return json_(conLock_(function () { return eliminar_(p); }));
 
     // Acciones que piden la clave de administrador
@@ -389,6 +394,124 @@ function escribirPlanilla_(r, s, regs, estado) {
   SpreadsheetApp.flush();
 
   return { archivoId: ss.getId(), url: ss.getUrl(), nombre: nombre, carpeta: deposito || 'Diciembre 2026' };
+}
+
+// ---------- Fotos de los artículos ----------
+/* Para la app: { base, mapa: { SKU: archivo } } solo con las fotos verdaderas (estado "ok") */
+function leerImagenes_() {
+  var hoja = SpreadsheetApp.openById(IMAGENES_ID).getSheets()[0];
+  var n = hoja.getLastRow() - 1;
+  var mapa = {};
+  if (n > 0) {
+    hoja.getRange(2, 1, n, 4).getDisplayValues().forEach(function (r) {
+      var sku = String(r[0]).trim().toUpperCase().replace(/\s+/g, ''), img = String(r[2]).trim();
+      if (!sku || !img || r[3] !== 'ok') return;
+      mapa[sku] = img.indexOf(IMAGENES_BASE) === 0 ? img.slice(IMAGENES_BASE.length) : img;
+    });
+  }
+  return { ok: true, base: IMAGENES_BASE, mapa: mapa };
+}
+
+/* Recorre los links de "Imagenes (inventario)" y busca la foto de cada producto.
+   Ejecutarla una vez desde el editor: trabaja en tandas de ~4 minutos y se vuelve a programar sola hasta terminar.
+   Estados: ok · despublicado (la página dice "El producto no existe") · sin imagen (la página no tiene foto, o tiene
+   la foto genérica "Imagen en preparación") · sin link · error (se reintenta con reintentarErroresImagenes). */
+function buscarImagenes() {
+  var inicio = Date.now();
+  borrarDisparadores_('buscarImagenes');
+  var hoja = SpreadsheetApp.openById(IMAGENES_ID).getSheets()[0];
+  var n = hoja.getLastRow() - 1;
+  if (n < 1) return;
+  var datos = hoja.getRange(2, 1, n, 5).getDisplayValues();
+  var pendientes = [];
+  datos.forEach(function (r, i) { if (!r[3]) pendientes.push(i); });
+  var TANDA = 25;
+  while (pendientes.length && Date.now() - inicio < 4 * 60 * 1000) {
+    var lote = pendientes.splice(0, TANDA);
+    var conLink = lote.filter(function (i) { if (!datos[i][1]) { datos[i][3] = 'sin link'; return false; } return true; });
+    var paginas = UrlFetchApp.fetchAll(conLink.map(function (i) {
+      return { url: urlSegura_(datos[i][1]), muteHttpExceptions: true, followRedirects: true };
+    }));
+    var conFoto = [];
+    paginas.forEach(function (resp, j) {
+      var i = conLink[j], code = resp.getResponseCode();
+      if (code === 404) { datos[i][3] = 'despublicado'; return; }
+      if (code !== 200) { datos[i][3] = 'error'; return; }
+      var html = resp.getContentText();
+      if (html.indexOf('El producto no existe') >= 0) { datos[i][3] = 'despublicado'; return; }
+      var og = ogImage_(html);
+      if (!og) { datos[i][3] = 'sin imagen'; return; }
+      datos[i][2] = og;
+      conFoto.push(i);
+    });
+    if (conFoto.length) {
+      var fotos = UrlFetchApp.fetchAll(conFoto.map(function (i) { return { url: urlSegura_(datos[i][2]), muteHttpExceptions: true }; }));
+      fotos.forEach(function (resp, j) {
+        var i = conFoto[j];
+        if (resp.getResponseCode() !== 200) { datos[i][3] = 'sin imagen'; return; }
+        datos[i][4] = huella_(resp.getContent());
+        datos[i][3] = 'ok';
+      });
+    }
+  }
+  if (!pendientes.length) marcarGenericas_(datos);
+  hoja.getRange(2, 3, n, 3).setValues(datos.map(function (r) { return [r[2], r[3], r[4]]; }));
+  SpreadsheetApp.flush();
+  var cuenta = {};
+  datos.forEach(function (r) { var e = r[3] || 'pendiente'; cuenta[e] = (cuenta[e] || 0) + 1; });
+  Logger.log(JSON.stringify(cuenta));
+  if (pendientes.length) {
+    ScriptApp.newTrigger('buscarImagenes').timeBased().after(60 * 1000).create();
+    Logger.log('Faltan ' + pendientes.length + ' productos: sigue sola en 1 minuto.');
+  } else {
+    Logger.log('Terminado.');
+  }
+}
+
+/* La foto genérica ("Imagen en preparación") es el mismo archivo en muchos productos: se reconoce por su huella */
+function marcarGenericas_(datos) {
+  var porHuella = {}, porUrl = {};
+  datos.forEach(function (r) {
+    if (r[3] !== 'ok') return;
+    if (r[4]) porHuella[r[4]] = (porHuella[r[4]] || 0) + 1;
+    porUrl[r[2]] = (porUrl[r[2]] || 0) + 1;
+  });
+  datos.forEach(function (r) {
+    if (r[3] === 'ok' && ((r[4] && porHuella[r[4]] >= 5) || porUrl[r[2]] >= 5)) r[3] = 'sin imagen';
+  });
+}
+
+/* Vuelve a intentar los que dieron error (por ejemplo, si la web no respondió) */
+function reintentarErroresImagenes() {
+  var hoja = SpreadsheetApp.openById(IMAGENES_ID).getSheets()[0];
+  var n = hoja.getLastRow() - 1;
+  var est = hoja.getRange(2, 4, n, 1).getDisplayValues().map(function (r) { return [r[0] === 'error' ? '' : r[0]]; });
+  hoja.getRange(2, 4, n, 1).setValues(est);
+  buscarImagenes();
+}
+
+function ogImage_(html) {
+  var m = html.match(/<meta[^>]+property=["']og:image["'][^>]*>/i);
+  if (!m) return '';
+  var c = m[0].match(/content=["']([^"']+)["']/i);
+  if (!c) return '';
+  var u = c[1].trim();
+  if (u.indexOf('//') === 0) u = 'https:' + u;
+  else if (u.charAt(0) === '/') u = 'https://dentalab.com.ar' + u;
+  return u;
+}
+function urlSegura_(u) {
+  var t = String(u || '').trim();
+  try { t = decodeURI(t); } catch (e) { /* ya estaba bien */ }
+  return encodeURI(t);
+}
+function huella_(bytes) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, bytes).map(function (b) {
+    var h = (b & 0xff).toString(16); return h.length === 1 ? '0' + h : h;
+  }).join('');
+}
+function borrarDisparadores_(nombre) {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === nombre) ScriptApp.deleteTrigger(t); });
 }
 
 // ---------- Prueba manual desde el editor ----------
