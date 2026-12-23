@@ -477,7 +477,7 @@ function categoriasWeb_() {
 
 /* Saca SKU, link y foto de cada producto de una página de listado.
    El HTML se pasa a una secuencia de marcas [[A:link]] [[I:imagen]] y texto; cada "SKU xxx" se asocia
-   con el último link de producto y la última foto de producto que aparecen antes, dentro de su bloque. */
+   con el último link de producto y la primera foto de producto de su bloque (la principal). */
 function productosDeListado_(html) {
   var cuerpo = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ');
   var t = cuerpo
@@ -500,8 +500,9 @@ function productosDeListado_(html) {
     if (!link) continue;
     if (link.charAt(0) === '/') link = WEB + link;
     var imgs = bloque.match(/\[\[I:[^\]]+\]\]/g) || [];
+    // la primera foto del bloque es la principal (la segunda es la que aparece al pasar el mouse)
     var imagen = '';
-    for (var j = imgs.length - 1; j >= 0; j--) {
+    for (var j = 0; j < imgs.length; j++) {
       var src = imgs[j].slice(4, -2);
       if (/virtuemart\/product\//i.test(src) && !/sin-imagen|noimage|no-image/i.test(src)) { imagen = src; break; }
     }
