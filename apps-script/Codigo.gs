@@ -260,7 +260,7 @@ function cerrar_(p) {
     hoja.getRange(7, 2).setValue(r.cierre);
     hoja.getRange(9, 2).setValue('FINALIZADA');
     hoja.getRange(9, 3).setValue('Cerrado por el administrador');
-    ss.rename(ss.getName().replace(/^PARCIAL_/, ''));
+    ss.rename(ss.getName().replace(/^(PARCIAL|EnCurso)_/, ''));
   }
   return { ok: true };
 }
@@ -337,8 +337,8 @@ function escribirPlanilla_(r, s, regs, estado) {
   var deposito = UBICACIONES[s.ubicacion] || '';
   var carpeta = carpetaDe_(s.ubicacion);
   var personas = personasDe_(s);
-  var nombre = (estado === 'PARCIAL' ? 'PARCIAL_' : '') + limpiar_(
-    'inventario_' + s.ubicacion + '_' + s.sector + '_control-' + r.control + '_' + personas.join('-').slice(0, 60) + '_' + s.id);
+  var nombre = (estado === 'PARCIAL' ? 'EnCurso_' : '') + limpiar_(
+    s.ubicacion + '_' + s.sector + '_control-' + r.control + '_' + personas.join('-').slice(0, 60) + '_' + s.id);
 
   // Un solo archivo por sesión: si ya existe se actualiza
   var ss = null;

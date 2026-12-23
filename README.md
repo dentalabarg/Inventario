@@ -127,7 +127,7 @@ Hoja **Inventario**, con posiciones fijas para poder consolidar con un script:
 | 11 | SKU · Nombre · Cantidad · Observaciones · Vencimiento · Nro. de serie (con número de serie: una fila por unidad, cantidad 1) | |
 | 12+ | un registro por fila, en orden de carga | |
 
-Nombre del archivo: `inventario_<Ubicación>_<Sector>_control-<N>_<Personas>_<ID>` (sin tildes ni espacios). Los respaldos parciales llevan el prefijo `PARCIAL_`.
+Nombre del archivo: `<Ubicación>_<Sector>_control-<N>_<Personas>_<ID>` (sin tildes ni espacios). Mientras el sector está en curso lleva el prefijo `EnCurso_`.
 
 ## Archivos
 
