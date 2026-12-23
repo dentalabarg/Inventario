@@ -486,7 +486,7 @@ function leerCatalogoWeb() {
   var filas = orden.map(function (sku) {
     var x = productos[sku], v = previo[sku];
     if (!x.imagen) return [sku, x.link, '', 'sin imagen', ''];
-    if (v && v.imagen === x.imagen && v.huella && (v.estado === 'ok' || v.estado === 'sin imagen')) return [sku, x.link, x.imagen, v.estado, v.huella];
+    if (v && v.imagen === x.imagen && v.huella && (v.estado === 'ok' || v.estado === 'sin imagen')) return [sku, x.link, x.imagen, 'ok', v.huella];   // marcarGenerica_ vuelve a decidir al final
     nuevos++;
     return [sku, x.link, x.imagen, '', ''];
   });
@@ -610,20 +610,28 @@ function completarHuellas() {
   }
 }
 
-/* La foto genérica "Imagen en preparación" es el mismo archivo en muchos productos: es la huella más repetida.
-   Solo se marca esa (si aparece 20 veces o más), para no confundirla con variantes que comparten una foto real. */
+/* La foto genérica "Imagen en preparación" se reconoce por el nombre del archivo (se descarta al leer la web).
+   Por si alguna vez se sube una copia con otro nombre, también se marca como genérica una foto que se repite en
+   20 familias de productos distintas o más (familia = SKU sin la variante: 33799-A1 y 33799-A2 son la misma).
+   Una foto compartida por las variantes de unos pocos productos (colores, medidas) es una foto real y se muestra. */
 function marcarGenerica_(datos) {
-  var porHuella = {};
-  datos.forEach(function (r) { if (r[3] === 'ok' && r[4]) porHuella[r[4]] = (porHuella[r[4]] || 0) + 1; });
+  var porHuella = {}, familias = {};
+  datos.forEach(function (r) {
+    if (r[3] !== 'ok' || !r[4]) return;
+    porHuella[r[4]] = (porHuella[r[4]] || 0) + 1;
+    familias[r[4]] = familias[r[4]] || {};
+    familias[r[4]][String(r[0]).split('-')[0]] = 1;
+  });
   var top = Object.keys(porHuella).sort(function (a, b) { return porHuella[b] - porHuella[a]; });
   top.slice(0, 5).forEach(function (h) {
     var ej = datos.filter(function (r) { return r[4] === h; }).slice(0, 3).map(function (r) { return r[0]; });
-    Logger.log('Foto repetida ' + porHuella[h] + ' veces (ej.: ' + ej.join(', ') + ')');
+    Logger.log('Foto repetida ' + porHuella[h] + ' veces en ' + Object.keys(familias[h]).length + ' familias (ej.: ' + ej.join(', ') + ')');
   });
-  if (top.length && porHuella[top[0]] >= 20) {
-    datos.forEach(function (r) { if (r[4] === top[0]) r[3] = 'sin imagen'; });
-    Logger.log('Marcada como genérica la foto repetida ' + porHuella[top[0]] + ' veces.');
-  }
+  top.forEach(function (h) {
+    if (Object.keys(familias[h]).length < 20) return;
+    datos.forEach(function (r) { if (r[4] === h) r[3] = 'sin imagen'; });
+    Logger.log('Marcada como genérica la foto repetida ' + porHuella[h] + ' veces en ' + Object.keys(familias[h]).length + ' familias.');
+  });
 }
 
 /* Recorre los links de "Imagenes (inventario)" y busca la foto de cada producto.
