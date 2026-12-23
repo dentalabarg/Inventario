@@ -413,52 +413,116 @@ function leerImagenes_() {
 }
 
 /* ===== Leer el catálogo desde la web (recomendado) =====
-   Recorre los listados de todas las categorías de https://dentalab.com.ar/productos.html (400 productos por página)
-   y arma de nuevo la planilla "Imagenes (inventario)" con SKU, Link y la foto de cada producto publicado.
-   Después calcula la huella de cada foto para reconocer la genérica "Imagen en preparación".
+   Recorre los listados de todas las categorías de https://dentalab.com.ar/productos.html y de TODAS sus
+   subcategorías (a cualquier profundidad: el listado de una categoría no incluye los productos de sus
+   subcategorías), 400 productos por página, y arma de nuevo la planilla "Imagenes (inventario)" con SKU, Link
+   y la foto de cada producto publicado.
+   Las fotos que ya estaban revisadas y no cambiaron conservan su estado y su huella (así la app las sigue
+   mostrando mientras corre); solo se calcula la huella de las nuevas.
    Ejecutar leerCatalogoWeb una vez: sigue sola (en tandas) hasta terminar. */
 var WEB = 'https://dentalab.com.ar';
 
 function leerCatalogoWeb() {
+  var inicio = Date.now();
   borrarDisparadores_('buscarImagenes');
   borrarDisparadores_('completarHuellas');
-  var categorias = categoriasWeb_();
-  Logger.log('Categorías: ' + categorias.length);
+  var raiz = categoriasWeb_();
+  Logger.log('Categorías principales: ' + raiz.length);
   var productos = {}, orden = [];
   var guardar = function (lista) {
     lista.forEach(function (x) { if (!productos[x.sku]) { productos[x.sku] = x; orden.push(x.sku); } });
   };
-  // primera página de cada categoría
-  var primeras = UrlFetchApp.fetchAll(categorias.map(function (c) { return { url: urlSegura_(c + '?limit=400'), muteHttpExceptions: true }; }));
-  var extra = [];
-  primeras.forEach(function (resp, i) {
-    if (resp.getResponseCode() !== 200) { Logger.log('No se pudo leer ' + categorias[i]); return; }
-    var html = resp.getContentText();
-    guardar(productosDeListado_(html));
-    var tot = html.match(/Resultados\s+\d+\s*-\s*\d+\s+de\s+(\d+)/i);
-    var total = tot ? Number(tot[1]) : 0;
-    for (var desde = 401; desde <= total; desde += 400) {
-      extra.push(categorias[i].replace(/\.html$/, '') + '/results,' + desde + '-' + (desde + 399) + '.html?limit=400');
+  // cola de páginas: { url, nivel0 } · vistas: rutas ya encoladas
+  var vistas = {}, cola = [], categorias = 0, paginasExtra = 0, errores = 0;
+  raiz.forEach(function (u) { var k = rutaWeb_(u); if (!vistas[k]) { vistas[k] = 1; cola.push({ url: u, nivel0: true }); } });
+  while (cola.length) {
+    if (Date.now() - inicio > 5 * 60 * 1000) {
+      Logger.log('Se cortó por tiempo antes de terminar: la planilla NO se modificó. Volver a ejecutar leerCatalogoWeb.');
+      return;
     }
-  });
-  for (var k = 0; k < extra.length; k += 10) {
-    UrlFetchApp.fetchAll(extra.slice(k, k + 10).map(function (u) { return { url: urlSegura_(u), muteHttpExceptions: true }; }))
-      .forEach(function (resp) { if (resp.getResponseCode() === 200) guardar(productosDeListado_(resp.getContentText())); });
+    var lote = cola.splice(0, 15);
+    var resps = UrlFetchApp.fetchAll(lote.map(function (x) {
+      return { url: urlSegura_(x.url + (x.url.indexOf('?') < 0 ? '?' : '&') + 'limit=400'), muteHttpExceptions: true };
+    }));
+    resps.forEach(function (resp, i) {
+      var pag = lote[i];
+      if (resp.getResponseCode() !== 200) { errores++; Logger.log('No se pudo leer ' + pag.url + ' (' + resp.getResponseCode() + ')'); return; }
+      var html = resp.getContentText();
+      var tot = html.match(/Resultados\s+\d+\s*-\s*\d+\s+de\s+(\d+)/i);
+      var lista = (tot || pag.nivel0) ? productosDeListado_(html) : [];
+      guardar(lista);
+      if (pag.pagina) return;   // las páginas 2, 3... no agregan subcategorías nuevas
+      categorias++;
+      // páginas siguientes de esta categoría
+      var total = tot ? Number(tot[1]) : 0;
+      for (var desde = 401; desde <= total; desde += 400) {
+        paginasExtra++;
+        cola.push({ url: pag.url.replace(/\.html$/, '') + '/results,' + desde + '-' + (desde + 399) + '.html', pagina: true });
+      }
+      // subcategorías: links "hijos directos" de esta categoría que no son productos de su listado
+      var deProductos = {};
+      lista.forEach(function (x) { deProductos[rutaWeb_(x.link)] = 1; });
+      subcategoriasWeb_(html, pag.url).forEach(function (u) {
+        var k = rutaWeb_(u);
+        if (vistas[k] || deProductos[k]) return;
+        vistas[k] = 1;
+        cola.push({ url: u });
+      });
+    });
   }
-  Logger.log('Productos publicados encontrados: ' + orden.length + ' (páginas extra: ' + extra.length + ')');
+  Logger.log('Categorías y subcategorías leídas: ' + categorias + ' · páginas extra: ' + paginasExtra + ' · errores: ' + errores);
+  Logger.log('Productos publicados encontrados: ' + orden.length);
   if (!orden.length) { Logger.log('No se encontró ningún producto: la planilla no se modifica.'); return; }
 
-  var filas = orden.map(function (sku) {
-    var x = productos[sku];
-    return [sku, x.link, x.imagen, x.imagen ? '' : 'sin imagen', ''];
-  });
+  // se conserva lo ya revisado de las fotos que no cambiaron
   var hoja = SpreadsheetApp.openById(IMAGENES_ID).getSheets()[0];
+  var previo = {}, n = hoja.getLastRow() - 1;
+  if (n > 0) {
+    hoja.getRange(2, 1, n, 5).getDisplayValues().forEach(function (r) {
+      previo[String(r[0]).trim().toUpperCase()] = { imagen: r[2], estado: r[3], huella: r[4] };
+    });
+  }
+  var nuevos = 0;
+  var filas = orden.map(function (sku) {
+    var x = productos[sku], v = previo[sku];
+    if (!x.imagen) return [sku, x.link, '', 'sin imagen', ''];
+    if (v && v.imagen === x.imagen && v.huella && (v.estado === 'ok' || v.estado === 'sin imagen')) return [sku, x.link, x.imagen, v.estado, v.huella];
+    nuevos++;
+    return [sku, x.link, x.imagen, '', ''];
+  });
+  Logger.log('Fotos ya revisadas que se conservan: ' + (orden.length - nuevos) + ' · fotos nuevas a revisar: ' + nuevos);
   hoja.clearContents();
   hoja.getRange(1, 1, 1, 5).setValues([['SKU', 'Link', 'Imagen', 'Estado', 'Huella']]);
   hoja.getRange(2, 1, filas.length, 1).setNumberFormat('@');
   hoja.getRange(2, 1, filas.length, 5).setValues(filas);
   SpreadsheetApp.flush();
   completarHuellas();
+}
+
+/* Ruta de una URL de la web, para comparar (sin dominio, sin "www", sin parámetros) */
+function rutaWeb_(u) {
+  var r = String(u || '').replace(/&amp;/g, '&').replace(/^https?:\/\/(www\.)?dentalab\.com\.ar/i, '').replace(/[?#].*$/, '');
+  try { r = decodeURI(r); } catch (e) { /* queda como está */ }
+  return r.toLowerCase();
+}
+
+/* Links a subcategorías: los que cuelgan directamente de la categoría actual (categoria/xxx.html) */
+function subcategoriasWeb_(html, urlCategoria) {
+  var base = rutaWeb_(urlCategoria).replace(/\.html$/, '') + '/';
+  var res = [], vistos = {};
+  var re = /href=["']([^"']+\.html)(?:[?#][^"']*)?["']/gi, m;
+  while ((m = re.exec(html))) {
+    var u = m[1].replace(/&amp;/g, '&');
+    var ruta = rutaWeb_(u);
+    if (ruta.indexOf(base) !== 0) continue;
+    var resto = ruta.slice(base.length);
+    if (!resto || resto.indexOf('/') >= 0) continue;                 // solo un nivel más abajo
+    if (/^(dirDesc|dirAsc|por,|results,)/i.test(resto)) continue;     // orden y paginación
+    if (vistos[ruta]) continue;
+    vistos[ruta] = 1;
+    res.push(/^https?:/i.test(u) ? u : WEB + (u.charAt(0) === '/' ? '' : '/') + u);
+  }
+  return res;
 }
 
 /* Lista de categorías principales, leída de productos.html */
