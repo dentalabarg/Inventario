@@ -412,6 +412,155 @@ function leerImagenes_() {
   return { ok: true, base: IMAGENES_BASE, mapa: mapa };
 }
 
+/* ===== Leer el catálogo desde la web (recomendado) =====
+   Recorre los listados de todas las categorías de https://dentalab.com.ar/productos.html (400 productos por página)
+   y arma de nuevo la planilla "Imagenes (inventario)" con SKU, Link y la foto de cada producto publicado.
+   Después calcula la huella de cada foto para reconocer la genérica "Imagen en preparación".
+   Ejecutar leerCatalogoWeb una vez: sigue sola (en tandas) hasta terminar. */
+var WEB = 'https://dentalab.com.ar';
+
+function leerCatalogoWeb() {
+  borrarDisparadores_('buscarImagenes');
+  borrarDisparadores_('completarHuellas');
+  var categorias = categoriasWeb_();
+  Logger.log('Categorías: ' + categorias.length);
+  var productos = {}, orden = [];
+  var guardar = function (lista) {
+    lista.forEach(function (x) { if (!productos[x.sku]) { productos[x.sku] = x; orden.push(x.sku); } });
+  };
+  // primera página de cada categoría
+  var primeras = UrlFetchApp.fetchAll(categorias.map(function (c) { return { url: urlSegura_(c + '?limit=400'), muteHttpExceptions: true }; }));
+  var extra = [];
+  primeras.forEach(function (resp, i) {
+    if (resp.getResponseCode() !== 200) { Logger.log('No se pudo leer ' + categorias[i]); return; }
+    var html = resp.getContentText();
+    guardar(productosDeListado_(html));
+    var tot = html.match(/Resultados\s+\d+\s*-\s*\d+\s+de\s+(\d+)/i);
+    var total = tot ? Number(tot[1]) : 0;
+    for (var desde = 401; desde <= total; desde += 400) {
+      extra.push(categorias[i].replace(/\.html$/, '') + '/results,' + desde + '-' + (desde + 399) + '.html?limit=400');
+    }
+  });
+  for (var k = 0; k < extra.length; k += 10) {
+    UrlFetchApp.fetchAll(extra.slice(k, k + 10).map(function (u) { return { url: urlSegura_(u), muteHttpExceptions: true }; }))
+      .forEach(function (resp) { if (resp.getResponseCode() === 200) guardar(productosDeListado_(resp.getContentText())); });
+  }
+  Logger.log('Productos publicados encontrados: ' + orden.length + ' (páginas extra: ' + extra.length + ')');
+  if (!orden.length) { Logger.log('No se encontró ningún producto: la planilla no se modifica.'); return; }
+
+  var filas = orden.map(function (sku) {
+    var x = productos[sku];
+    return [sku, x.link, x.imagen, x.imagen ? '' : 'sin imagen', ''];
+  });
+  var hoja = SpreadsheetApp.openById(IMAGENES_ID).getSheets()[0];
+  hoja.clearContents();
+  hoja.getRange(1, 1, 1, 5).setValues([['SKU', 'Link', 'Imagen', 'Estado', 'Huella']]);
+  hoja.getRange(2, 1, filas.length, 1).setNumberFormat('@');
+  hoja.getRange(2, 1, filas.length, 5).setValues(filas);
+  SpreadsheetApp.flush();
+  completarHuellas();
+}
+
+/* Lista de categorías principales, leída de productos.html */
+function categoriasWeb_() {
+  var html = UrlFetchApp.fetch(WEB + '/productos.html', { muteHttpExceptions: true }).getContentText();
+  var vistas = {}, lista = [];
+  var re = /href=["']((?:https?:\/\/dentalab\.com\.ar)?\/productos\/([^\/"'?#]+)\.html)["']/gi, m;
+  while ((m = re.exec(html))) {
+    var nombre = m[2];
+    if (/^(dirDesc|dirAsc|por,|results,)/i.test(nombre)) continue;
+    var url = m[1].indexOf('http') === 0 ? m[1] : WEB + m[1];
+    if (!vistas[url]) { vistas[url] = 1; lista.push(url); }
+  }
+  return lista;
+}
+
+/* Saca SKU, link y foto de cada producto de una página de listado.
+   El HTML se pasa a una secuencia de marcas [[A:link]] [[I:imagen]] y texto; cada "SKU xxx" se asocia
+   con el último link de producto y la última foto de producto que aparecen antes, dentro de su bloque. */
+function productosDeListado_(html) {
+  var cuerpo = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ');
+  var t = cuerpo
+    .replace(/<a\b[^>]*href=["']([^"']+)["'][^>]*>/gi, ' [[A:$1]] ')
+    .replace(/<img\b[^>]*?(?:data-src|src)=["']([^"']+)["'][^>]*>/gi, ' [[I:$1]] ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&');
+  var res = [];
+  var re = /\bSKU\s*:?\s*([A-Za-z0-9][^\s\[<]*)/g, m, desde = 0;
+  while ((m = re.exec(t))) {
+    if (!/\d/.test(m[1])) continue;   // todos los SKU tienen números (descarta "Ordenar por SKU")
+    var bloque = t.slice(desde, m.index);
+    desde = re.lastIndex;
+    var links = bloque.match(/\[\[A:[^\]]+\]\]/g) || [];
+    var link = '';
+    for (var i = links.length - 1; i >= 0; i--) {
+      var u = links[i].slice(4, -2);
+      if (/\/productos\/.+\/.+\.html$/i.test(u) && !/(dirDesc|dirAsc|\/por,|\/results,)/i.test(u)) { link = u; break; }
+    }
+    if (!link) continue;
+    if (link.charAt(0) === '/') link = WEB + link;
+    var imgs = bloque.match(/\[\[I:[^\]]+\]\]/g) || [];
+    var imagen = '';
+    for (var j = imgs.length - 1; j >= 0; j--) {
+      var src = imgs[j].slice(4, -2);
+      if (/virtuemart\/product\//i.test(src) && !/sin-imagen|noimage|no-image/i.test(src)) { imagen = src; break; }
+    }
+    if (imagen && imagen.charAt(0) === '/') imagen = WEB + imagen;
+    res.push({ sku: m[1].trim().toUpperCase(), link: link, imagen: imagen });
+  }
+  return res;
+}
+
+/* Calcula la huella de cada foto (en tandas, se reprograma sola) y al final marca la foto genérica */
+function completarHuellas() {
+  var inicio = Date.now();
+  borrarDisparadores_('completarHuellas');
+  var hoja = SpreadsheetApp.openById(IMAGENES_ID).getSheets()[0];
+  var n = hoja.getLastRow() - 1;
+  if (n < 1) return;
+  var datos = hoja.getRange(2, 1, n, 5).getDisplayValues();
+  var pend = [];
+  datos.forEach(function (r, i) { if (!r[3] && r[2]) pend.push(i); });
+  while (pend.length && Date.now() - inicio < 4 * 60 * 1000) {
+    var lote = pend.splice(0, 40);
+    UrlFetchApp.fetchAll(lote.map(function (i) { return { url: urlSegura_(datos[i][2]), muteHttpExceptions: true }; }))
+      .forEach(function (resp, j) {
+        var i = lote[j];
+        if (resp.getResponseCode() !== 200) { datos[i][3] = 'sin imagen'; return; }
+        datos[i][4] = huella_(resp.getContent());
+        datos[i][3] = 'ok';
+      });
+  }
+  if (!pend.length) marcarGenerica_(datos);
+  hoja.getRange(2, 4, n, 2).setValues(datos.map(function (r) { return [r[3], r[4]]; }));
+  SpreadsheetApp.flush();
+  var cuenta = {};
+  datos.forEach(function (r) { var e = r[3] || 'pendiente'; cuenta[e] = (cuenta[e] || 0) + 1; });
+  Logger.log(JSON.stringify(cuenta));
+  if (pend.length) {
+    ScriptApp.newTrigger('completarHuellas').timeBased().after(60 * 1000).create();
+    Logger.log('Faltan ' + pend.length + ' fotos: sigue sola en 1 minuto.');
+  } else {
+    Logger.log('Terminado.');
+  }
+}
+
+/* La foto genérica "Imagen en preparación" es el mismo archivo en muchos productos: es la huella más repetida.
+   Solo se marca esa (si aparece 20 veces o más), para no confundirla con variantes que comparten una foto real. */
+function marcarGenerica_(datos) {
+  var porHuella = {};
+  datos.forEach(function (r) { if (r[3] === 'ok' && r[4]) porHuella[r[4]] = (porHuella[r[4]] || 0) + 1; });
+  var top = Object.keys(porHuella).sort(function (a, b) { return porHuella[b] - porHuella[a]; });
+  top.slice(0, 5).forEach(function (h) {
+    var ej = datos.filter(function (r) { return r[4] === h; }).slice(0, 3).map(function (r) { return r[0]; });
+    Logger.log('Foto repetida ' + porHuella[h] + ' veces (ej.: ' + ej.join(', ') + ')');
+  });
+  if (top.length && porHuella[top[0]] >= 20) {
+    datos.forEach(function (r) { if (r[4] === top[0]) r[3] = 'sin imagen'; });
+    Logger.log('Marcada como genérica la foto repetida ' + porHuella[top[0]] + ' veces.');
+  }
+}
+
 /* Recorre los links de "Imagenes (inventario)" y busca la foto de cada producto.
    Ejecutarla una vez desde el editor: trabaja en tandas de ~4 minutos y se vuelve a programar sola hasta terminar.
    Estados: ok · despublicado (la página dice "El producto no existe") · sin imagen (la página no tiene foto, o tiene

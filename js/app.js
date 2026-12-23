@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.6.0', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.6.1', api_url: '', PULSACION_LARGA_MS: 700, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var IMAGENES = { base: '', mapa: {} };   // fotos de los artículos (solo para reconocerlos)
@@ -252,12 +252,16 @@
     sp.innerHTML = ICONOS.svg('foto');
     img.replaceWith(sp);
   };
+  /* La miniatura del listado de la web es la versión chica (…/product/resized/5910_0x200.jpg); la grande es …/product/5910.jpg */
+  function urlImagenGrande(u) { return u.replace('/product/resized/', '/product/').replace(/_\d+x\d+(\.\w+)$/, '$1'); }
   function ampliarFoto(sku, titulo) {
     var u = urlImagen(sku);
     if (!u) return;
+    var g = urlImagenGrande(u);
     abrirModal({
       titulo: titulo || '',
-      html: '<img class="foto-grande" src="' + esc(u) + '" alt="' + esc(titulo || '') + '"><p class="texto-sec mono" style="text-align:center">' + esc(sku) + '</p>',
+      html: '<img class="foto-grande" src="' + esc(g) + '" alt="' + esc(titulo || '') + '"' +
+        (g !== u ? ' onerror="this.onerror=null;this.src=\'' + esc(u) + '\'"' : '') + '><p class="texto-sec mono" style="text-align:center">' + esc(sku) + '</p>',
       botones: [{ texto: 'Cerrar', clase: 'btn-marino', valor: null }]
     });
   }

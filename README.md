@@ -76,7 +76,8 @@ A los pocos minutos queda en https://dentalabarg.github.io/Inventario/.
 Solo sirven para reconocer los artículos en la app (lista de búsqueda, artículo elegido y lista de cargados); no van a las planillas del inventario.
 
 - La lista de SKU y links de la web está en **Imagenes (inventario)** (carpeta Diciembre 2026): SKU · Link · Imagen · Estado · Huella.
-- En el Apps Script, la función **buscarImagenes** recorre los links, toma la foto principal de cada página (`og:image`) y completa Imagen y Estado. Trabaja en tandas de ~4 minutos y se vuelve a programar sola hasta terminar.
+- **Recomendado:** la función **leerCatalogoWeb** lee los listados de todas las categorías de la web (400 productos por página), y arma de nuevo la planilla con SKU, Link y la foto chica de cada producto publicado (los despublicados no aparecen en los listados). Después calcula las huellas en tandas (**completarHuellas**, se reprograma sola) y marca como "sin imagen" la foto genérica, que es la huella más repetida (si aparece 20 veces o más); el registro muestra las 5 fotos más repetidas para revisar.
+- Alternativa (desde una lista de links): la función **buscarImagenes** recorre los links, toma la foto principal de cada página (`og:image`) y completa Imagen y Estado. Trabaja en tandas de ~4 minutos y se vuelve a programar sola hasta terminar.
 - Estados: **ok** · **despublicado** (la página dice "El producto no existe") · **sin imagen** (no tiene foto, o tiene la genérica "Imagen en preparación", que se reconoce porque el mismo archivo se repite en muchos productos) · **sin link** · **error** (se reintenta con **reintentarErroresImagenes**).
 - Para corregir una foto a mano: pegar el link de la imagen en la columna Imagen y poner `ok` en Estado. En la app: menú → *Actualizar listas y catálogo*.
 - Para agregar productos nuevos: agregar filas con SKU y Link (Estado vacío) y volver a ejecutar buscarImagenes; solo procesa las filas con Estado vacío.
