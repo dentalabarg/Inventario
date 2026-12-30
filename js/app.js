@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.7.0', api_url: '', PULSACION_LARGA_MS: 420, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.7.1', api_url: '', PULSACION_LARGA_MS: 420, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var IMAGENES = { base: '', mapa: {} };   // fotos de los artículos (solo para reconocerlos)
@@ -1057,7 +1057,8 @@
         '<div class="fin-cabeza"><div class="fin-titulo">' + esc(x.sector) + ' · ' + esc(x.ubicacion) + sufijoControl(x) + '</div></div>' +
         '<div class="fin-dato">' + esc((x.personas || []).join(', ')) + (x.encargado ? ' · Encargado: ' + esc(x.encargado) : '') + '</div>' +
         '<div class="fin-dato">' + lineasTexto(x.filas) + ' · Inicio: ' + esc(x.inicio || '—') + (x.cierre ? ' · Cierre: ' + esc(x.cierre) : '') + '</div>' +
-        '<div class="fin-dato">Último cambio: ' + esc(hace(x.actualizado)) + '</div>' + estado +
+        '<div class="fin-dato">Último cambio: ' + esc(hace(x.actualizado)) + '</div>' +
+        (esFinal(x) && x.estado === 'EN CURSO' && x.faltan > 0 ? '<div class="fin-dato fin-faltan">Faltan corregir ' + x.faltan + (x.faltan === 1 ? ' artículo' : ' artículos') + ' (en violeta)</div>' : '') + estado +
         '<div class="fin-botones"></div>';
       var bot = li.querySelector('.fin-botones');
       bot.appendChild(botonChico('Ver', 'ojo', 'btn-marino', function () { verRemoto(x.id, 'p-admin'); }));
@@ -1074,7 +1075,17 @@
       modalEspera('Cerrando...', '');
       API.cerrar(CFG.api_url, CLAVE, x.id, ADMIN.clave).then(function () {
         cerrarModal(null); toast('Sector cerrado', null, 2000); return recargarAdmin();
-      }).catch(function (e) { cerrarModal(null); aviso('No se pudo cerrar', API.mensaje(e)); });
+      }).catch(function (e) {
+        cerrarModal(null);
+        if (e.codigo === 'faltan_corregir') {
+          var n = (e.datos && e.datos.faltan) || 0;
+          recargarAdmin();
+          return aviso('No se puede cerrar el control final',
+            'En la planilla del Drive todavía ' + (n === 1 ? 'falta corregir 1 artículo' : 'faltan corregir ' + n + ' artículos') +
+            ' de la conciliación (los violetas). Se puede cerrar recién cuando todos tengan su cantidad cargada. Si no se va a terminar, se puede eliminar.');
+        }
+        aviso('No se pudo cerrar', API.mensaje(e));
+      });
     });
   }
   function eliminarAdmin(x) {

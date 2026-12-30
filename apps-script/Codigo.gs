@@ -53,7 +53,7 @@ function doPost(e) {
 
     if (p.accion === 'ping') return json_({ ok: true });
     if (p.accion === 'datos') return json_(leerDatos_());
-    if (p.accion === 'estado') return json_({ ok: true, sesiones: leerRegistro_(), eliminadas: leerEliminadas_() });
+    if (p.accion === 'estado') return json_({ ok: true, sesiones: publico_(leerRegistro_()), eliminadas: leerEliminadas_() });
     if (p.accion === 'iniciar') return json_(conLock_(function () { return iniciar_(p); }));
     if (p.accion === 'guardar') return json_(guardar_(p));
     if (p.accion === 'ver') return json_(ver_(p));
@@ -65,7 +65,7 @@ function doPost(e) {
     if (p.accion === 'admin' || p.accion === 'reabrir' || p.accion === 'cerrar' || p.accion === 'eliminar_admin') {
       if (errAdmin) return json_({ ok: false, error: errAdmin });
     }
-    if (p.accion === 'admin') return json_({ ok: true, sesiones: leerRegistro_() });
+    if (p.accion === 'admin') return json_({ ok: true, sesiones: publico_(leerRegistro_()) });
     if (p.accion === 'reabrir') return json_(conLock_(function () { return reabrir_(p); }));
     if (p.accion === 'cerrar') return json_(conLock_(function () { return cerrar_(p); }));
     if (p.accion === 'eliminar_admin') return json_(conLock_(function () { return eliminar_(p); }));
@@ -172,6 +172,10 @@ function leerRegistro_() {
     try { return JSON.parse(props[k]); } catch (e) { return null; }
   }).filter(function (r) { return r; });
 }
+/* Lo que se manda a los celulares: sin la lista interna de SKU a corregir del control final */
+function publico_(lista) {
+  return lista.map(function (r) { var c = {}; Object.keys(r).forEach(function (k) { if (k !== 'precarga') c[k] = r[k]; }); return c; });
+}
 function leerSesion_(id) {
   var v = PropertiesService.getScriptProperties().getProperty('S_' + id);
   return v ? JSON.parse(v) : null;
@@ -228,7 +232,8 @@ function iniciarFinal_(s, otras) {
   if (!conc) return { ok: false, error: 'sin_conciliacion' };
   var precarga = leerPrecarga_(conc);
   var r = { id: s.id, ubicacion: s.ubicacion, sector: s.sector, personas: personasDe_(s), encargado: s.encargado || '',
-            inicio: s.inicio || '', control: 0, tipo: 'final', estado: 'EN CURSO', archivo: '', filas: 0, actualizado: ahora_() };
+            inicio: s.inicio || '', control: 0, tipo: 'final', estado: 'EN CURSO', archivo: '', filas: 0, actualizado: ahora_(),
+            precarga: precarga.map(function (x) { return x.sku; }), faltan: precarga.length };
   var res = escribirPlanilla_(r, s, [], 'PARCIAL');
   r.archivo = res.archivoId;
   escribirSesion_(r);
@@ -329,6 +334,7 @@ function guardar_(p) {
     x.estado = estado === 'PARCIAL' ? 'EN CURSO' : 'FINALIZADA';
     if (estado !== 'PARCIAL') x.cierre = s.cierre || fechaHora_();
     x.filas = regs.length;
+    if (x.tipo === 'final' && x.precarga) x.faltan = faltanCorregir_(x.precarga, regs.map(function (g) { return g.sku; }));
     x.actualizado = ahora_();
     escribirSesion_(x);
     return x;
@@ -347,6 +353,14 @@ function cerrar_(p) {
   var r = leerSesion_(p.id);
   if (!r) return { ok: false, error: 'no_existe' };
   if (r.estado === 'FINALIZADA') return { ok: true, yaCerrado: true };
+  // un control final no se cierra mientras queden artículos de la conciliación sin cantidad en su planilla
+  if (r.tipo === 'final') {
+    var faltan = faltanEnPlanilla_(r);
+    if (faltan > 0) {
+      r.faltan = faltan; escribirSesion_(r);
+      return { ok: false, error: 'faltan_corregir', faltan: faltan };
+    }
+  }
   r.estado = 'FINALIZADA';
   r.cerradoAdmin = true;
   r.cierre = fechaHora_();
@@ -361,6 +375,27 @@ function cerrar_(p) {
     ss.rename(ss.getName().replace(/^(PARCIAL|EnCurso)_/, ''));
   }
   return { ok: true };
+}
+
+/* Cuántos SKU de la conciliación todavía no tienen fila cargada */
+function faltanCorregir_(precarga, skus) {
+  var hay = {};
+  skus.forEach(function (k) { hay[String(k || '').toUpperCase().replace(/\s+/g, '')] = 1; });
+  return precarga.filter(function (k) { return !hay[k]; }).length;
+}
+function faltanEnPlanilla_(r) {
+  var precarga = r.precarga;
+  if (!precarga) {   // control final empezado antes de guardar la lista en el registro: se lee la conciliación
+    var conc = buscarConciliacion_(r.ubicacion, r.sector);
+    precarga = conc ? leerPrecarga_(conc).map(function (x) { return x.sku; }) : [];
+  }
+  if (!precarga.length) return 0;
+  var skus = [], ss = abrirArchivo_(r);
+  if (ss) {
+    var hoja = ss.getSheets()[0], n = hoja.getLastRow() - 11;
+    if (n > 0) skus = hoja.getRange(12, 1, n, 1).getDisplayValues().map(function (f) { return f[0]; });
+  }
+  return faltanCorregir_(precarga, skus);
 }
 
 /* Ver un sector (solo lectura): lo que tiene su planilla del Drive */
