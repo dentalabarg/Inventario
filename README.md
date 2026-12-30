@@ -127,7 +127,7 @@ Hoja **Inventario**, con posiciones fijas para poder consolidar con un script:
 | 11 | SKU · Nombre · Cantidad · Observaciones · Vencimiento · Nro. de serie (con número de serie: una fila por unidad, cantidad 1) | |
 | 12+ | un registro por fila, en orden de carga | |
 
-Nombre del archivo: `<Ubicación>_<Sector>_control-<N>_<Personas>_<ID>` (sin tildes ni espacios). Mientras el sector está en curso lleva el prefijo `EnCurso_`.
+Nombre del archivo: `<Sector> control <N> <Persona 1> - <Persona 2>` (por ejemplo `P2 control 1 Juan Pablo - Vanesa`). Mientras el sector está en curso lleva adelante `EnCurso `. El archivo se reconoce por su ID de Drive, guardado en el registro de sesiones. Para pasar al formato nuevo los archivos que ya existían: ejecutar `renombrarArchivos` una vez desde el editor.
 
 ## Control final (correcciones de la conciliación)
 
@@ -142,7 +142,10 @@ Cuando un sector ya fue controlado y existe su archivo `Conc. <sector>` en `<dep
 - Los artículos en violeta no tienen cantidad y no van a la planilla hasta que se les carga una (se permite 0).
   Se pueden agregar artículos nuevos. No se puede finalizar mientras quede alguno en violeta.
 - La planilla tiene el mismo formato que las demás ("Control: Control final") y se guarda en
-  `<depósito> > Conciliacion > Correcciones` como `EnCurso_Correccion_<sector>_<personas>` (sin `EnCurso_` al finalizar).
+  `<depósito> > Conciliacion > Correcciones` como `EnCurso Correccion <sector> <personas>` (sin `EnCurso ` al finalizar).
+- Cuando un sector ya tiene conciliación no se pueden empezar, seguir ni reabrir controles comunes: el aviso solo ofrece
+  el control final, y un control común que seguía en curso se cierra con lo que tiene el Drive
+  ("Cerrado: el sector ya tiene conciliación"). El Apps Script revisa la carpeta Conciliacion cada 5 minutos como máximo.
 
 ## Archivos
 

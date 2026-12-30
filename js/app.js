@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.7.1', api_url: '', PULSACION_LARGA_MS: 420, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.8.0', api_url: '', PULSACION_LARGA_MS: 420, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var IMAGENES = { base: '', mapa: {} };   // fotos de los artículos (solo para reconocerlos)
@@ -602,21 +602,24 @@
         if (e.codigo === 'ya_controlado') {
           var n = e.datos.controles || 1;
           var conConc = !!e.datos.conciliacion;
-          var botones = [{ texto: 'Sí, hacer el ' + textoControl(n + 1), clase: 'btn-marino', valor: 'control' }];
-          if (conConc) botones.push({ texto: 'Control final', clase: 'btn-violeta', icono: 'bandera', valor: 'final' });
-          botones.push({ texto: 'No', valor: null });
+          // con conciliación ya no se hacen controles comunes: solo el control final
+          var botones = conConc
+            ? [{ texto: 'Control final', clase: 'btn-violeta', icono: 'bandera', valor: 'final' }, { texto: 'No', valor: null }]
+            : [{ texto: 'No', valor: null }, { texto: 'Sí, hacer el ' + textoControl(n + 1), clase: 'btn-marino', valor: 'control' }];
           return abrirModal({
             titulo: 'Sector ya controlado',
-            texto: 'El sector ' + s.sector + ' (' + s.ubicacion + ') ya se controló ' + vecesTexto(n) + '. ¿Desea hacer el ' + textoControl(n + 1) + '?' +
-              (conConc ? ' Este sector ya tiene conciliación: también se puede hacer el control final.' : ''),
-            enFila: !conConc,
-            botones: conConc ? botones : [botones[1], botones[0]]
+            texto: conConc
+              ? 'El sector ' + s.sector + ' (' + s.ubicacion + ') ya se controló ' + vecesTexto(n) + ' y ya tiene conciliación, así que no se pueden hacer más controles comunes. ¿Desea hacer el control final?'
+              : 'El sector ' + s.sector + ' (' + s.ubicacion + ') ya se controló ' + vecesTexto(n) + '. ¿Desea hacer el ' + textoControl(n + 1) + '?',
+            enFila: true,
+            botones: botones
           }).then(function (v) {
             if (v === 'control') return intentar(true);
             if (v === 'final') return elegirFinal(e.datos.final);
           });
         }
         if (e.codigo === 'clave') { manejarErrorFondo(e); return; }
+        if (e.codigo === 'conciliado') return aviso('Sector con conciliación', 'El sector ' + s.sector + ' ya tiene conciliación: no se pueden hacer más controles comunes. Solo se puede hacer el control final.');
         if (e.codigo === 'red' || e.codigo === 'sin_url') return avisoSinConexion('empezar un sector');
         return aviso('No se pudo empezar el sector', API.mensaje(e));
       });
@@ -714,6 +717,8 @@
         var estado;
         if (s.eliminadoAdmin) {
           estado = '<span class="fin-estado pend">' + ICONOS.svg('alerta') + 'Eliminado por el administrador</span>';
+        } else if (s.cerradoConc) {
+          estado = '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + 'Cerrado: el sector ya tiene conciliación</span>';
         } else if (s.cerradoAdmin) {
           estado = '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + 'Cerrado por el administrador</span>';
         } else if (enCurso) {
@@ -744,12 +749,12 @@
           q.innerHTML = ICONOS.svg('x');
           q.addEventListener('click', function () { quitarLocal(s.id); });
           li.querySelector('.fin-cabeza').appendChild(q);
-        } else if (!s.cerradoAdmin && !(s.drive && s.drive.estado === 'ok')) {
+        } else if (!s.cerradoAdmin && !s.cerradoConc && !(s.drive && s.drive.estado === 'ok')) {
           bot.appendChild(botonChico('Reintentar', 'nubeSubir', 'btn-marino', function () { subirFinal(s.id, true); }));
         }
         if (!enCurso) bot.appendChild(botonChico('Ver', 'ojo', 'btn-fantasma', function () { verLocal(s.id); }));
         bot.appendChild(botonChico('Descargar Excel', 'descargar', 'btn-fantasma', function () { descargarExcel(s.id); }));
-        if (!enCurso && !s.eliminadoAdmin) bot.appendChild(botonChico('Reabrir', 'reabrir', 'btn-fantasma', function () { reabrir(s.id); }));
+        if (!enCurso && !s.eliminadoAdmin && !s.cerradoConc) bot.appendChild(botonChico('Reabrir', 'reabrir', 'btn-fantasma', function () { reabrir(s.id); }));
         ul.appendChild(li);
       });
     });
@@ -763,7 +768,16 @@
   function continuarSesion(id) {
     DB.get('sesiones', id).then(function (s) {
       if (!s || s.estado !== 'abierta') return;
-      return DB.put('meta', s.id, 'sesionAbierta').then(function () { abrirSesion(s); });
+      var abrir = function () { return DB.put('meta', s.id, 'sesionAbierta').then(function () { abrirSesion(s); }); };
+      if (esFinal(s) || !navigator.onLine || !CLAVE) return abrir();
+      // un control común no se puede seguir si el sector ya tiene conciliación (sin conexión se deja seguir)
+      modalEspera('Abriendo el sector...', 'Verificando el sector.');
+      return API.verificar(CFG.api_url, CLAVE, s.id).then(function () { cerrarModal(null); return abrir(); }, function (e) {
+        cerrarModal(null);
+        if (e.codigo === 'conciliado' || e.codigo === 'eliminado' || e.codigo === 'cerrado') return cierreRemoto(s.id, e.codigo, e.datos && e.datos.cierre);
+        if (e.codigo === 'clave') { manejarErrorFondo(e); return; }
+        return abrir();
+      });
     });
   }
 
@@ -849,6 +863,7 @@
           cerrarModal(null);
           if (e.codigo === 'clave_admin') return aviso('Clave incorrecta', 'La clave de administrador no es correcta. El sector sigue finalizado.');
           if (e.codigo === 'en_curso') return avisoEnCurso(s.sector, e.datos);
+          if (e.codigo === 'conciliado') return aviso('No se puede reabrir', 'El sector ' + s.sector + ' ya tiene conciliación: no se puede reabrir un control común. Para corregir las diferencias se usa el control final.');
           if (e.codigo === 'red' || e.codigo === 'sin_url') return avisoSinConexion('reabrir un sector');
           return aviso('No se pudo reabrir', API.mensaje(e));
         });
@@ -865,6 +880,7 @@
       s.cierre = cierre || s.cierre || fechaHora();
       s.cierreTs = s.cierreTs || Date.now();
       if (tipo === 'eliminado') { s.eliminadoAdmin = true; s.drive = { estado: 'eliminado' }; }
+      else if (tipo === 'conciliado') { s.cerradoConc = true; s.drive = Object.assign({}, s.drive || {}, { estado: 'ok' }); }
       else { s.cerradoAdmin = true; s.drive = Object.assign({}, s.drive || {}, { estado: 'ok' }); }
       return DB.put('sesiones', s).then(function () { return DB.get('meta', 'sesionAbierta'); })
         .then(function (ab) { if (ab === id) return DB.del('meta', 'sesionAbierta'); })
@@ -882,16 +898,17 @@
       if (!s) return;
       return DB.registrosDe(id).then(function (regs) {
         var pend = regs.filter(function (r) { return esPendiente(r, s); }).length;
-        var eliminado = tipo === 'eliminado';
+        var eliminado = tipo === 'eliminado', conc = tipo === 'conciliado';
         var html = '<p>' + (eliminado
           ? 'El administrador eliminó el sector ' + esc(s.sector) + ' (' + esc(s.ubicacion) + ') y su planilla del Drive. Ya no se puede seguir cargando.'
+          : conc ? 'El sector ' + esc(s.sector) + ' (' + esc(s.ubicacion) + ') ya tiene conciliación, así que este control quedó cerrado con lo que llegó al Drive. Ya no se puede seguir cargando.'
           : 'El administrador cerró el sector ' + esc(s.sector) + ' (' + esc(s.ubicacion) + '). Ya no se puede seguir cargando.') + '</p>';
         if (pend) html += '<p><b>' + pend + (pend === 1 ? ' artículo cargado en este celular no llegó' : ' artículos cargados en este celular no llegaron') + ' al Drive.</b> Se ven en color en "Ver lo cargado" y se pueden descargar en Excel.</p>';
         else if (!eliminado) html += '<p>Todo lo cargado en este celular está en la planilla del Drive.</p>';
         var botones = [];
         if (pend || eliminado) botones.push({ texto: 'Descargar Excel', icono: 'descargar', alPulsar: function () { descargarExcel(id); } });
         botones.push({ texto: 'Aceptar', clase: 'btn-marino', valor: true });
-        return abrirModal({ titulo: eliminado ? 'El administrador eliminó este sector' : 'El administrador cerró este sector', html: html, botones: botones });
+        return abrirModal({ titulo: eliminado ? 'El administrador eliminó este sector' : conc ? 'Este sector ya tiene conciliación' : 'El administrador cerró este sector', html: html, botones: botones });
       });
     }).then(function () {
       avisandoRemoto = false;
@@ -907,6 +924,7 @@
       if (!SESION || SESION.id !== id) return;
       if ((r.eliminadas || []).indexOf(id) >= 0) return cierreRemoto(id, 'eliminado');
       var x = (r.sesiones || []).filter(function (z) { return z.id === id; })[0];
+      if (x && x.estado === 'FINALIZADA' && x.cerradoConc) return cierreRemoto(id, 'conciliado', x.cierre);
       if (x && x.estado === 'FINALIZADA' && x.cerradoAdmin) return cierreRemoto(id, 'cerrado', x.cierre);
     }).catch(function () {});
   }, 60000);
@@ -916,6 +934,7 @@
       var cambios = ss.filter(function (s) { return s.estado === 'abierta'; }).map(function (s) {
         if ((r.eliminadas || []).indexOf(s.id) >= 0) return marcarRemoto(s.id, 'eliminado');
         var x = (r.sesiones || []).filter(function (z) { return z.id === s.id; })[0];
+        if (x && x.estado === 'FINALIZADA' && x.cerradoConc) return marcarRemoto(s.id, 'conciliado', x.cierre);
         if (x && x.estado === 'FINALIZADA' && x.cerradoAdmin) return marcarRemoto(s.id, 'cerrado', x.cierre);
         return null;
       }).filter(Boolean);
@@ -939,7 +958,7 @@
     $('ver-sub').textContent = (info.personas || []).join(', ') + (info.encargado ? ' · Enc.: ' + info.encargado : '');
     var estado = info.eliminado ? 'Eliminado por el administrador'
       : info.estado === 'EN CURSO' ? 'En curso'
-      : (info.cerradoAdmin ? 'Cerrado por el administrador' : 'Finalizado');
+      : (info.cerradoConc ? 'Cerrado: el sector ya tiene conciliación' : info.cerradoAdmin ? 'Cerrado por el administrador' : 'Finalizado');
     var datos = [['Estado', estado], ['Inicio', info.inicio || '—']];
     if (info.cierre) datos.push(['Cierre', info.cierre]);
     if (info.actualizado) datos.push(['Último cambio', hace(info.actualizado)]);
@@ -975,7 +994,7 @@
         regs.sort(function (a, b) { return a.seq - b.seq; });
         mostrar('p-ver');
         pintarVista({ sector: s.sector, ubicacion: s.ubicacion, control: s.control, tipo: s.tipo, personas: personasDe(s), encargado: s.encargado,
-          estado: s.estado === 'abierta' ? 'EN CURSO' : 'FINALIZADA', cerradoAdmin: s.cerradoAdmin, eliminado: s.eliminadoAdmin,
+          estado: s.estado === 'abierta' ? 'EN CURSO' : 'FINALIZADA', cerradoAdmin: s.cerradoAdmin, cerradoConc: s.cerradoConc, eliminado: s.eliminadoAdmin,
           inicio: s.inicio, cierre: s.cierre }, regs, function (r) { return esPendiente(r, s); });
       });
     });
@@ -1052,7 +1071,7 @@
       li.className = 'fin-item' + (x.estado === 'EN CURSO' ? ' en-curso' : ' cerrado');
       var estado = x.estado === 'EN CURSO'
         ? '<span class="fin-estado curso">' + ICONOS.svg('lapiz') + 'En curso</span>'
-        : '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + (x.cerradoAdmin ? 'Cerrado por el administrador' : 'Finalizado') + '</span>';
+        : '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + (x.cerradoConc ? 'Cerrado: el sector ya tiene conciliación' : x.cerradoAdmin ? 'Cerrado por el administrador' : 'Finalizado') + '</span>';
       li.innerHTML =
         '<div class="fin-cabeza"><div class="fin-titulo">' + esc(x.sector) + ' · ' + esc(x.ubicacion) + sufijoControl(x) + '</div></div>' +
         '<div class="fin-dato">' + esc((x.personas || []).join(', ')) + (x.encargado ? ' · Encargado: ' + esc(x.encargado) : '') + '</div>' +
@@ -1865,8 +1884,9 @@
     return filas;
   }
   function nombreBase(s) {
-    if (esFinal(s)) return limpiarNombreArchivo('Correccion_' + s.sector + '_' + personasDe(s).join('-').slice(0, 60));
-    return limpiarNombreArchivo(s.ubicacion + '_' + s.sector + '_control-' + (s.control || 1) + '_' + personasDe(s).join('-').slice(0, 60) + '_' + s.id);
+    var quienes = personasDe(s).join(' - ').slice(0, 80).trim();
+    var base = esFinal(s) ? 'Correccion ' + s.sector + ' ' + quienes : s.sector + ' control ' + (s.control || 1) + ' ' + quienes;
+    return base.replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim();
   }
 
   function descargarExcel(sesionId) {
@@ -1875,7 +1895,7 @@
         regs.sort(function (a, b) { return a.seq - b.seq; });
         var estado = s.estado === 'finalizada' ? 'FINALIZADA' : 'PARCIAL';
         var blob = XLSX_MINI.libro('Inventario', filasPlanilla(s, regs, estado), { fijarFilas: 11, anchos: [16, 48, 11, 36, 28, 22] });
-        var nombre = (estado === 'PARCIAL' ? 'EnCurso_' : '') + nombreBase(s) + '.xlsx';
+        var nombre = (estado === 'PARCIAL' ? 'EnCurso ' : '') + nombreBase(s) + '.xlsx';
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
         a.href = url; a.download = nombre; a.rel = 'noopener';
@@ -1945,7 +1965,7 @@
     }, function (e) {
       SYNC.estado = 'error'; SYNC.error = API.mensaje(e);
       if (e.codigo === 'clave') manejarErrorFondo(e);
-      if (e.codigo === 'cerrado' || e.codigo === 'eliminado') { SYNC.estado = 'ok'; cierreRemoto(id, e.codigo, e.datos && e.datos.cierre); }
+      if (e.codigo === 'cerrado' || e.codigo === 'eliminado' || e.codigo === 'conciliado') { SYNC.estado = 'ok'; cierreRemoto(id, e.codigo, e.datos && e.datos.cierre); }
       return false;
     }).then(function (ok) {
       SYNC.enVuelo = null;
@@ -2038,7 +2058,7 @@
         botones: [{ texto: 'Aceptar', clase: 'btn-marino', valor: true }]
       });
     }).catch(function (e) {
-      if (e.codigo === 'cerrado' || e.codigo === 'eliminado') return cierreRemoto(id, e.codigo, e.datos && e.datos.cierre, true);
+      if (e.codigo === 'cerrado' || e.codigo === 'eliminado' || e.codigo === 'conciliado') return cierreRemoto(id, e.codigo, e.datos && e.datos.cierre, true);
       return abrirModal({
         titulo: 'No se pudo guardar en el Drive',
         html: '<p>' + esc(API.mensaje(e)) + '</p><p>El inventario quedó guardado en este celular. Se puede reintentar ahora o más tarde desde "Sectores finalizados". También se puede descargar el Excel.</p>',
@@ -2062,9 +2082,9 @@
       var pend = ss.filter(function (s) { return s.estado === 'finalizada' && !s.eliminadoAdmin && !s.cerradoAdmin && (!s.drive || s.drive.estado !== 'ok'); });
       var parciales = ss.filter(function (s) { return s.estado === 'abierta' && pendienteSync(s) && !(SESION && SESION.id === s.id); });
       return parciales.reduce(function (p, s) {
-        return p.then(function () { return subir(s.id, 'PARCIAL').catch(function (e) { if (e.codigo === 'cerrado' || e.codigo === 'eliminado') return marcarRemoto(s.id, e.codigo, e.datos && e.datos.cierre); }); });
+        return p.then(function () { return subir(s.id, 'PARCIAL').catch(function (e) { if (e.codigo === 'cerrado' || e.codigo === 'eliminado' || e.codigo === 'conciliado') return marcarRemoto(s.id, e.codigo, e.datos && e.datos.cierre); }); });
       }, Promise.resolve()).then(function () { return pend.reduce(function (p, s) {
-        return p.then(function () { return subir(s.id, 'FINALIZADA').catch(function (e) { if (e.codigo === 'cerrado' || e.codigo === 'eliminado') return marcarRemoto(s.id, e.codigo, e.datos && e.datos.cierre); }); });
+        return p.then(function () { return subir(s.id, 'FINALIZADA').catch(function (e) { if (e.codigo === 'cerrado' || e.codigo === 'eliminado' || e.codigo === 'conciliado') return marcarRemoto(s.id, e.codigo, e.datos && e.datos.cierre); }); });
       }, Promise.resolve()); }).then(function () { if ((pend.length || parciales.length) && !$('p1').hidden) renderFinalizados(); });
     }).finally(function () { reintentando = false; });
   }

@@ -43,6 +43,7 @@ var API = (function () {
     if (c === 'sin_clave_admin') return 'Falta configurar la clave de administrador (CLAVE_ADMIN) en el Apps Script.';
     if (c === 'cerrado') return 'El administrador cerró este sector.';
     if (c === 'eliminado') return 'El administrador eliminó este sector.';
+    if (c === 'conciliado') return 'Este sector ya tiene conciliación: no se pueden hacer, seguir ni reabrir controles comunes (solo el control final).';
     if (c === 'no_existe') return 'Ese sector ya no existe en el registro.';
     if (c === 'sin_conciliacion') return 'No se encontró el archivo de conciliación de este sector en la carpeta Conciliacion.';
     if (c === 'respuesta') return 'El Apps Script respondió algo inesperado. Revisar que esté publicado con acceso para "Cualquier persona".';
@@ -58,6 +59,7 @@ var API = (function () {
     reabrir: function (url, clave, id, claveAdmin) { return llamar(url, { accion: 'reabrir', clave: clave, id: id, claveAdmin: claveAdmin }); },
     imagenes: function (url, clave) { return llamar(url, { accion: 'imagenes', clave: clave }); },
     ver: function (url, clave, id) { return llamar(url, { accion: 'ver', clave: clave, id: id }); },
+    verificar: function (url, clave, id) { return llamar(url, { accion: 'verificar', clave: clave, id: id }); },
     admin: function (url, clave, claveAdmin) { return llamar(url, { accion: 'admin', clave: clave, claveAdmin: claveAdmin }); },
     cerrar: function (url, clave, id, claveAdmin) { return llamar(url, { accion: 'cerrar', clave: clave, id: id, claveAdmin: claveAdmin }); },
     eliminarAdmin: function (url, clave, id, claveAdmin) { return llamar(url, { accion: 'eliminar_admin', clave: clave, id: id, claveAdmin: claveAdmin }); },

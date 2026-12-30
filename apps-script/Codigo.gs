@@ -57,6 +57,7 @@ function doPost(e) {
     if (p.accion === 'iniciar') return json_(conLock_(function () { return iniciar_(p); }));
     if (p.accion === 'guardar') return json_(guardar_(p));
     if (p.accion === 'ver') return json_(ver_(p));
+    if (p.accion === 'verificar') return json_(verificar_(p));
     if (p.accion === 'imagenes') return json_(leerImagenes_());
     if (p.accion === 'eliminar') return json_(conLock_(function () { return eliminar_(p); }));
 
@@ -211,9 +212,11 @@ function iniciar_(p) {
   var hechos = otras.filter(function (r) { return r.estado === 'FINALIZADA' && r.tipo !== 'final'; }).length;
   if (hechos > 0 && !p.confirmar) {
     var fin = finalDe_(otras);
-    return { ok: false, error: 'ya_controlado', controles: hechos, conciliacion: !!buscarConciliacion_(s.ubicacion, s.sector),
+    return { ok: false, error: 'ya_controlado', controles: hechos, conciliacion: conciliado_(s.ubicacion, s.sector, true),
              final: fin ? { id: fin.id, estado: fin.estado, personas: fin.personas, inicio: fin.inicio, cierre: fin.cierre || '' } : null };
   }
+  // con conciliación ya no se hacen controles comunes (solo el control final)
+  if (hechos > 0 && conciliado_(s.ubicacion, s.sector)) return { ok: false, error: 'conciliado' };
   var control = siguienteControl_(otras);
   var r = { id: s.id, ubicacion: s.ubicacion, sector: s.sector, personas: personasDe_(s), encargado: s.encargado || '',
             inicio: s.inicio || '', control: control, estado: 'EN CURSO', archivo: '', filas: 0, actualizado: ahora_() };
@@ -318,6 +321,11 @@ function pistaCruce_(nota) {
 function guardar_(p) {
   var s = p.sesion || {};
   if (!idValido_(s.id)) return { ok: false, error: 'sesion' };
+  // control común de un sector que ya tiene conciliación: se cierra con lo que tiene el Drive y no se sigue cargando
+  if (s.tipo !== 'final') {
+    var bloqueo = bloqueoPorConciliacion_(s.id);
+    if (bloqueo) return bloqueo;
+  }
   var estado = p.estado === 'PARCIAL' ? 'PARCIAL' : 'FINALIZADA';
   var regs = p.registros || [];
   var r = conLock_(function () {
@@ -347,6 +355,46 @@ function guardar_(p) {
   return { ok: true, url: res.url, nombre: res.nombre, carpeta: res.carpeta, control: r.control, filas: regs.length };
 }
 
+/* ---------- Sectores con conciliación ----------
+   Si el sector ya tiene su archivo "Conc." no se puede seguir, reabrir ni empezar un control común. */
+function conciliado_(ubicacion, sector, fresco) {
+  var cache = CacheService.getScriptCache(), k = 'conc|' + ubicacion + '|' + sector;
+  if (!fresco) { var v = cache.get(k); if (v !== null) return v === '1'; }
+  var si = !!buscarConciliacion_(ubicacion, sector);
+  cache.put(k, si ? '1' : '0', 300);   // se vuelve a mirar el Drive cada 5 minutos como máximo
+  return si;
+}
+/* Devuelve el error 'conciliado' (y cierra el control si seguía en curso) o null si se puede seguir */
+function bloqueoPorConciliacion_(id) {
+  var r = leerSesion_(id);
+  if (!r || r.tipo === 'final') return null;
+  if (r.cerradoConc) return { ok: false, error: 'conciliado', cierre: r.cierre || '' };
+  if (r.estado !== 'EN CURSO' || !conciliado_(r.ubicacion, r.sector)) return null;
+  var cierre = conLock_(function () {
+    var x = leerSesion_(id);
+    if (!x || x.estado !== 'EN CURSO') return x ? x.cierre || '' : '';
+    x.estado = 'FINALIZADA'; x.cerradoConc = true; x.cierre = fechaHora_(); x.actualizado = ahora_();
+    escribirSesion_(x);
+    return x.cierre;
+  });
+  var x = leerSesion_(id);
+  var ss = x ? abrirArchivo_(x) : null;
+  if (ss) {
+    var hoja = ss.getSheets()[0];
+    hoja.getRange(7, 2).setValue(cierre);
+    hoja.getRange(9, 2).setValue('FINALIZADA');
+    hoja.getRange(9, 3).setValue('Cerrado: el sector ya tiene conciliación');
+    ss.rename(ss.getName().replace(/^(PARCIAL|EnCurso)[_ ]/, ''));
+  }
+  return { ok: false, error: 'conciliado', cierre: cierre };
+}
+/* Antes de continuar un sector en curso desde el celular */
+function verificar_(p) {
+  if (!idValido_(p.id)) return { ok: false, error: 'sesion' };
+  if (!leerSesion_(p.id) && PropertiesService.getScriptProperties().getProperty('D_' + p.id)) return { ok: false, error: 'eliminado' };
+  return bloqueoPorConciliacion_(p.id) || { ok: true };
+}
+
 /* Cierre por el administrador (por ejemplo, si quien lo cargaba no vino). El celular que lo tenía abierto
    recibe "cerrado" en su próximo guardado y deja de cargar. */
 function cerrar_(p) {
@@ -372,7 +420,7 @@ function cerrar_(p) {
     hoja.getRange(7, 2).setValue(r.cierre);
     hoja.getRange(9, 2).setValue('FINALIZADA');
     hoja.getRange(9, 3).setValue('Cerrado por el administrador');
-    ss.rename(ss.getName().replace(/^(PARCIAL|EnCurso)_/, ''));
+    ss.rename(ss.getName().replace(/^(PARCIAL|EnCurso)[_ ]/, ''));
   }
   return { ok: true };
 }
@@ -420,28 +468,50 @@ function abrirArchivo_(r) {
   try {
     if (r.archivo && !DriveApp.getFileById(r.archivo).isTrashed()) return SpreadsheetApp.openById(r.archivo);
   } catch (e) { /* sigue buscando */ }
-  if (r.tipo === 'final') { var fc = buscarCorreccion_(r); return fc ? SpreadsheetApp.openById(fc.getId()) : null; }
-  var it = carpetaDe_(r.ubicacion).searchFiles("title contains '" + r.id + "' and trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet'");
-  return it.hasNext() ? SpreadsheetApp.openById(it.next().getId()) : null;
+  var f = r.tipo === 'final' ? buscarCorreccion_(r) : buscarControl_(carpetaDe_(r.ubicacion), r);
+  return f ? SpreadsheetApp.openById(f.getId()) : null;
 }
-/* Planilla de un control final por su nombre ("[EnCurso_]Correccion_<sector>_...") */
+/* Planilla de un control final por su nombre ("[EnCurso ]Correccion <sector> ..." o el formato viejo con "_") */
 function buscarCorreccion_(r) {
   var conc = carpetaConciliacion_(r.ubicacion);
   if (!conc) return null;
   var fs = conc.getFoldersByName('Correcciones');
   if (!fs.hasNext()) return null;
-  var inicio = 'Correccion_' + limpiar_(r.sector) + '_';
+  var nuevo = 'Correccion ' + nombreLimpio_(r.sector) + ' ', viejo = 'Correccion_' + limpiar_(r.sector) + '_';
   var it = fs.next().getFilesByType(MimeType.GOOGLE_SHEETS);
   while (it.hasNext()) {
-    var f = it.next();
-    if (f.getName().replace(/^(EnCurso|PARCIAL)_/, '').indexOf(inicio) === 0) return f;
+    var f = it.next(), n = sinPrefijo_(f.getName());
+    if (n.indexOf(nuevo) === 0 || n.indexOf(viejo) === 0) return f;
   }
   return null;
+}
+/* Planilla de un control común por su nombre ("[EnCurso ]<sector> control <n> ...") o, si es de antes, por su ID en el nombre */
+function buscarControl_(carpeta, r) {
+  var inicio = nombreLimpio_(r.sector) + ' control ' + (Number(r.control) || 1) + ' ';
+  var it = carpeta.searchFiles("(title contains '" + r.id + "' or title contains '" + inicio.trim().replace(/'/g, "\\'") + "') and trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet'");
+  while (it.hasNext()) {
+    var f = it.next(), n = f.getName();
+    if (n.indexOf(r.id) >= 0 || sinPrefijo_(n).indexOf(inicio) === 0) return f;
+  }
+  return null;
+}
+function sinPrefijo_(n) { return String(n || '').replace(/^(EnCurso|PARCIAL)[_ ]/, ''); }
+/* Texto para un nombre de archivo: con tildes y espacios, sin barras ni espacios dobles */
+function nombreLimpio_(t) { return String(t || '').replace(/[\/\\]/g, '-').replace(/\s+/g, ' ').trim(); }
+/* Nombre de la planilla de una sesión: "P2 control 1 Juan Pablo - Vanesa" · "Correccion M1 Juan Pablo - Vanesa" */
+function nombreArchivo_(r, personas, estado) {
+  var quienes = personas.map(nombreLimpio_).join(' - ');
+  if (quienes.length > 80) quienes = quienes.slice(0, 80).trim();
+  var base = r.tipo === 'final'
+    ? 'Correccion ' + nombreLimpio_(r.sector) + ' ' + quienes
+    : nombreLimpio_(r.sector) + ' control ' + (Number(r.control) || 1) + ' ' + quienes;
+  return (estado === 'PARCIAL' ? 'EnCurso ' : '') + base.trim();
 }
 
 function reabrir_(p) {
   var r = leerSesion_(p.id);
   if (!r) return { ok: true };   // sesión vieja sin registro
+  if (r.tipo !== 'final' && conciliado_(r.ubicacion, r.sector, true)) return { ok: false, error: 'conciliado' };
   var abierta = enCurso_(delMismoSector_(r));
   if (abierta) return { ok: false, error: 'en_curso', id: abierta.id, personas: abierta.personas, inicio: abierta.inicio };
   r.estado = 'EN CURSO';
@@ -459,10 +529,7 @@ function eliminar_(p) {
   var archivo = null;
   try { if (r && r.archivo) archivo = DriveApp.getFileById(r.archivo); } catch (e) { archivo = null; }
   if (!archivo && r && r.tipo === 'final') archivo = buscarCorreccion_(r);
-  else if (!archivo && r) {
-    var it = carpetaDe_(r.ubicacion).searchFiles("title contains '" + p.id + "' and trashed = false");
-    if (it.hasNext()) archivo = it.next();
-  }
+  else if (!archivo && r) archivo = buscarControl_(carpetaDe_(r.ubicacion), r);
   if (archivo) archivo.setTrashed(true);
   PropertiesService.getScriptProperties().deleteProperty('S_' + p.id);
   // marca para que el celular que lo tenía abierto se entere y no lo vuelva a crear
@@ -487,9 +554,7 @@ function escribirPlanilla_(r, s, regs, estado) {
   var esFinal = r.tipo === 'final';
   var carpeta = esFinal ? carpetaCorrecciones_(s.ubicacion) : carpetaDe_(s.ubicacion);
   var personas = personasDe_(s);
-  var nombre = (estado === 'PARCIAL' ? 'EnCurso_' : '') + limpiar_(esFinal
-    ? 'Correccion_' + s.sector + '_' + personas.join('-').slice(0, 60)
-    : s.ubicacion + '_' + s.sector + '_control-' + r.control + '_' + personas.join('-').slice(0, 60) + '_' + s.id);
+  var nombre = nombreArchivo_({ tipo: r.tipo, sector: s.sector, control: r.control }, personas, estado);
 
   // Un solo archivo por sesión: si ya existe se actualiza
   var ss = null;
@@ -498,8 +563,8 @@ function escribirPlanilla_(r, s, regs, estado) {
     var fc = buscarCorreccion_(r);
     if (fc) ss = SpreadsheetApp.openById(fc.getId());
   } else if (!ss) {
-    var it = carpeta.searchFiles("title contains '" + s.id + "' and trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet'");
-    if (it.hasNext()) ss = SpreadsheetApp.openById(it.next().getId());
+    var fn = buscarControl_(carpeta, { id: s.id, sector: s.sector, control: r.control });
+    if (fn) ss = SpreadsheetApp.openById(fn.getId());
   }
   if (!ss) {
     ss = SpreadsheetApp.create(nombre);
@@ -906,6 +971,22 @@ function probar() {
     ' · Clave de administrador configurada: ' + (PropertiesService.getScriptProperties().getProperty('CLAVE_ADMIN') ? 'sí' : 'NO'));
   var reg = leerRegistro_();
   Logger.log('Sesiones registradas: ' + reg.length + ' · en curso: ' + reg.filter(function (r) { return r.estado === 'EN CURSO'; }).length);
+}
+
+// Pone el nombre nuevo a las planillas que ya existen ("P2 control 1 Juan Pablo - Vanesa", "Correccion M1 ...").
+// Ejecutar una vez desde el editor. Solo cambia nombres; las que se sigan guardando ya toman el nombre nuevo solas.
+function renombrarArchivos() {
+  var cambiados = 0, iguales = 0, sinArchivo = [];
+  leerRegistro_().forEach(function (r) {
+    var ss = abrirArchivo_(r);
+    if (!ss) { sinArchivo.push(r.sector + ' (' + r.ubicacion + ')'); return; }
+    var nombre = nombreArchivo_(r, personasDe_(r), r.estado === 'EN CURSO' ? 'PARCIAL' : 'FINALIZADA');
+    if (ss.getName() === nombre) { iguales++; return; }
+    Logger.log(ss.getName() + '  →  ' + nombre);
+    ss.rename(nombre);
+    cambiados++;
+  });
+  Logger.log('Renombrados: ' + cambiados + ' · ya estaban bien: ' + iguales + (sinArchivo.length ? ' · sin archivo en el Drive: ' + sinArchivo.join(', ') : ''));
 }
 
 // Borra el registro de sesiones (por ejemplo, después de las pruebas). No borra archivos del Drive.
