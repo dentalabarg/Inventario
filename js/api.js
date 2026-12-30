@@ -44,6 +44,7 @@ var API = (function () {
     if (c === 'cerrado') return 'El administrador cerró este sector.';
     if (c === 'eliminado') return 'El administrador eliminó este sector.';
     if (c === 'no_existe') return 'Ese sector ya no existe en el registro.';
+    if (c === 'sin_conciliacion') return 'No se encontró el archivo de conciliación de este sector en la carpeta Conciliacion.';
     if (c === 'respuesta') return 'El Apps Script respondió algo inesperado. Revisar que esté publicado con acceso para "Cualquier persona".';
     if (c && c.indexOf('http_') === 0) return 'El servidor respondió con un error (' + c.slice(5) + ').';
     return 'Error del servidor' + (e && e.detalle ? ': ' + e.detalle : '.');
@@ -53,7 +54,7 @@ var API = (function () {
     ping: function (url, clave) { return llamar(url, { accion: 'ping', clave: clave }); },
     datos: function (url, clave) { return llamar(url, { accion: 'datos', clave: clave }); },
     estado: function (url, clave) { return llamar(url, { accion: 'estado', clave: clave }); },
-    iniciar: function (url, clave, sesion, confirmar) { return llamar(url, { accion: 'iniciar', clave: clave, sesion: sesion, confirmar: !!confirmar }); },
+    iniciar: function (url, clave, sesion, confirmar, final) { return llamar(url, { accion: 'iniciar', clave: clave, sesion: sesion, confirmar: !!confirmar, final: !!final }); },
     reabrir: function (url, clave, id, claveAdmin) { return llamar(url, { accion: 'reabrir', clave: clave, id: id, claveAdmin: claveAdmin }); },
     imagenes: function (url, clave) { return llamar(url, { accion: 'imagenes', clave: clave }); },
     ver: function (url, clave, id) { return llamar(url, { accion: 'ver', clave: clave, id: id }); },

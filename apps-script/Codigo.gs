@@ -186,8 +186,10 @@ function enCurso_(otras) {
   return otras.filter(function (r) { return r.estado === 'EN CURSO'; })[0] || null;
 }
 function siguienteControl_(otras) {
-  return otras.reduce(function (m, r) { return Math.max(m, Number(r.control) || 1); }, 0) + 1;
+  return otras.filter(function (r) { return r.tipo !== 'final'; })
+    .reduce(function (m, r) { return Math.max(m, Number(r.control) || 1); }, 0) + 1;
 }
+function finalDe_(otras) { return otras.filter(function (r) { return r.tipo === 'final'; })[0] || null; }
 function idValido_(id) { return /^\d{8}-\d{4}-[0-9a-f]{6}$/.test(String(id || '')); }
 function personasDe_(s) {
   var l = Array.isArray(s.personas) ? s.personas : String(s.persona || '').split(',');
@@ -201,8 +203,13 @@ function iniciar_(p) {
   var otras = delMismoSector_(s);
   var abierta = enCurso_(otras);
   if (abierta) return { ok: false, error: 'en_curso', id: abierta.id, personas: abierta.personas, inicio: abierta.inicio };
-  var hechos = otras.filter(function (r) { return r.estado === 'FINALIZADA'; }).length;
-  if (hechos > 0 && !p.confirmar) return { ok: false, error: 'ya_controlado', controles: hechos };
+  if (p.final) return iniciarFinal_(s, otras);
+  var hechos = otras.filter(function (r) { return r.estado === 'FINALIZADA' && r.tipo !== 'final'; }).length;
+  if (hechos > 0 && !p.confirmar) {
+    var fin = finalDe_(otras);
+    return { ok: false, error: 'ya_controlado', controles: hechos, conciliacion: !!buscarConciliacion_(s.ubicacion, s.sector),
+             final: fin ? { id: fin.id, estado: fin.estado, personas: fin.personas, inicio: fin.inicio, cierre: fin.cierre || '' } : null };
+  }
   var control = siguienteControl_(otras);
   var r = { id: s.id, ubicacion: s.ubicacion, sector: s.sector, personas: personasDe_(s), encargado: s.encargado || '',
             inicio: s.inicio || '', control: control, estado: 'EN CURSO', archivo: '', filas: 0, actualizado: ahora_() };
@@ -210,6 +217,95 @@ function iniciar_(p) {
   r.archivo = res.archivoId;
   escribirSesion_(r);
   return { ok: true, control: control, url: res.url, carpeta: res.carpeta };
+}
+
+/* Control final: recuento de los artículos con diferencias de la conciliación del sector.
+   Uno solo por sector (en curso o finalizado). Su planilla va a <depósito> > Conciliacion > Correcciones. */
+function iniciarFinal_(s, otras) {
+  var fin = finalDe_(otras);
+  if (fin) return { ok: false, error: 'final_existe', id: fin.id, estado: fin.estado, personas: fin.personas, inicio: fin.inicio, cierre: fin.cierre || '' };
+  var conc = buscarConciliacion_(s.ubicacion, s.sector);
+  if (!conc) return { ok: false, error: 'sin_conciliacion' };
+  var precarga = leerPrecarga_(conc);
+  var r = { id: s.id, ubicacion: s.ubicacion, sector: s.sector, personas: personasDe_(s), encargado: s.encargado || '',
+            inicio: s.inicio || '', control: 0, tipo: 'final', estado: 'EN CURSO', archivo: '', filas: 0, actualizado: ahora_() };
+  var res = escribirPlanilla_(r, s, [], 'PARCIAL');
+  r.archivo = res.archivoId;
+  escribirSesion_(r);
+  return { ok: true, control: 0, tipo: 'final', precarga: precarga, url: res.url, carpeta: res.carpeta };
+}
+
+/* Carpeta "Conciliacion" del depósito de la ubicación (null si no existe) */
+function carpetaConciliacion_(ubicacion) {
+  var deposito = UBICACIONES[ubicacion] || '';
+  if (!deposito) return null;
+  var it = DriveApp.getFolderById(CARPETAS[deposito]).getFoldersByName('Conciliacion');
+  return it.hasNext() ? it.next() : null;
+}
+/* Carpeta "Correcciones" dentro de "Conciliacion" (se crea si falta) */
+function carpetaCorrecciones_(ubicacion) {
+  var conc = carpetaConciliacion_(ubicacion);
+  if (!conc) {
+    var deposito = UBICACIONES[ubicacion] || '';
+    conc = DriveApp.getFolderById(deposito ? CARPETAS[deposito] : CARPETA_PRINCIPAL).createFolder('Conciliacion');
+  }
+  var it = conc.getFoldersByName('Correcciones');
+  return it.hasNext() ? it.next() : conc.createFolder('Correcciones');
+}
+
+/* Archivo "Conc. <sector>" de la ubicación. La fila 1 dice "Conciliación <sector>, <ubicación>": se usa para no
+   confundir sectores con el mismo nombre en dos ubicaciones del mismo depósito. */
+function buscarConciliacion_(ubicacion, sector) {
+  var carpeta = carpetaConciliacion_(ubicacion);
+  if (!carpeta) return null;
+  var buscado = sinTildes_(sector).trim().toLowerCase();
+  var it = carpeta.getFilesByType(MimeType.GOOGLE_SHEETS), candidatos = [];
+  while (it.hasNext()) {
+    var f = it.next();
+    var m = f.getName().match(/^\s*conc\.?\s*(.+?)\s*$/i);
+    if (m && sinTildes_(m[1]).toLowerCase() === buscado) candidatos.push(f);
+  }
+  var ubi = sinTildes_(ubicacion).toLowerCase();
+  for (var i = 0; i < candidatos.length; i++) {
+    var ss = SpreadsheetApp.openById(candidatos[i].getId());
+    var titulo = sinTildes_(ss.getSheets()[0].getRange(1, 1).getDisplayValue()).toLowerCase();
+    var t = titulo.match(/,\s*(.+)$/);
+    if (!t || t[1].trim() === ubi) return ss;   // sin ubicación en el título: se toma por el nombre
+  }
+  return null;
+}
+
+/* Artículos a recontar en el control final, en el orden de la conciliación:
+   diferencia de cantidad (o "Recontar"), "Revisar serie" y los que figuran solo en un conteo parcial. */
+function leerPrecarga_(ss) {
+  var hoja = ss.getSheets()[0];
+  var n = hoja.getLastRow();
+  if (n < 2) return [];
+  var v = hoja.getRange(1, 1, n, 10).getDisplayValues();
+  var cab = -1;
+  for (var i = 0; i < v.length; i++) { if (String(v[i][0]).trim().toUpperCase() === 'SKU') { cab = i; break; } }
+  if (cab < 0) return [];
+  var res = [], vistos = {};
+  for (var j = cab + 1; j < v.length; j++) {
+    var f = v[j], sku = String(f[0]).trim();
+    if (!sku) continue;
+    var orig = Number(String(f[2]).replace(',', '.')) || 0, ctrl = Number(String(f[3]).replace(',', '.')) || 0;
+    var que = sinTildes_(f[8]).toLowerCase();
+    var va = orig !== ctrl || que.indexOf('recontar') >= 0 || que.indexOf('revisar serie') >= 0 || que.indexOf('parcial') >= 0;
+    if (!va) continue;
+    var clave = sku.toUpperCase().replace(/\s+/g, '');
+    if (vistos[clave]) continue;
+    vistos[clave] = 1;
+    res.push({ sku: clave, nombre: String(f[1]).trim(), pista: pistaCruce_(f[9]) });
+  }
+  return res;
+}
+/* De la nota "Posible código cambiado con X (original 5, control 1) y Y (...)" deja solo los códigos */
+function pistaCruce_(nota) {
+  var m = String(nota || '').match(/c[oó]digo cambiado con\s+([^:\n]+)/i);
+  if (!m) return '';
+  var codigos = m[1].replace(/\([^)]*\)/g, ' ').split(/\s+y\s+|,/).map(function (x) { return x.trim(); }).filter(function (x) { return x; });
+  return codigos.length ? 'Puede estar cruzado con ' + codigos.join(' y ') : '';
 }
 
 /* Se llama con cada cambio (sincronización en línea). La planilla de la sesión se escribe sin bloquear a los
@@ -224,7 +320,9 @@ function guardar_(p) {
     if (!x && PropertiesService.getScriptProperties().getProperty('D_' + s.id)) return { error: 'eliminado' };
     if (x && x.estado === 'FINALIZADA' && x.cerradoAdmin) return { error: 'cerrado', cierre: x.cierre || '' };
     if (!x) {   // sesión empezada antes de este registro: se agrega con el control que le toca
-      x = { id: s.id, ubicacion: s.ubicacion, sector: s.sector, inicio: s.inicio || '', control: Number(s.control) || siguienteControl_(delMismoSector_(s)), archivo: '' };
+      x = s.tipo === 'final'
+        ? { id: s.id, ubicacion: s.ubicacion, sector: s.sector, inicio: s.inicio || '', control: 0, tipo: 'final', archivo: '' }
+        : { id: s.id, ubicacion: s.ubicacion, sector: s.sector, inicio: s.inicio || '', control: Number(s.control) || siguienteControl_(delMismoSector_(s)), archivo: '' };
     }
     x.personas = personasDe_(s);
     x.encargado = s.encargado || '';
@@ -287,8 +385,23 @@ function abrirArchivo_(r) {
   try {
     if (r.archivo && !DriveApp.getFileById(r.archivo).isTrashed()) return SpreadsheetApp.openById(r.archivo);
   } catch (e) { /* sigue buscando */ }
+  if (r.tipo === 'final') { var fc = buscarCorreccion_(r); return fc ? SpreadsheetApp.openById(fc.getId()) : null; }
   var it = carpetaDe_(r.ubicacion).searchFiles("title contains '" + r.id + "' and trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet'");
   return it.hasNext() ? SpreadsheetApp.openById(it.next().getId()) : null;
+}
+/* Planilla de un control final por su nombre ("[EnCurso_]Correccion_<sector>_...") */
+function buscarCorreccion_(r) {
+  var conc = carpetaConciliacion_(r.ubicacion);
+  if (!conc) return null;
+  var fs = conc.getFoldersByName('Correcciones');
+  if (!fs.hasNext()) return null;
+  var inicio = 'Correccion_' + limpiar_(r.sector) + '_';
+  var it = fs.next().getFilesByType(MimeType.GOOGLE_SHEETS);
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.getName().replace(/^(EnCurso|PARCIAL)_/, '').indexOf(inicio) === 0) return f;
+  }
+  return null;
 }
 
 function reabrir_(p) {
@@ -310,7 +423,8 @@ function eliminar_(p) {
   var r = leerSesion_(p.id);
   var archivo = null;
   try { if (r && r.archivo) archivo = DriveApp.getFileById(r.archivo); } catch (e) { archivo = null; }
-  if (!archivo && r) {
+  if (!archivo && r && r.tipo === 'final') archivo = buscarCorreccion_(r);
+  else if (!archivo && r) {
     var it = carpetaDe_(r.ubicacion).searchFiles("title contains '" + p.id + "' and trashed = false");
     if (it.hasNext()) archivo = it.next();
   }
@@ -330,20 +444,25 @@ function carpetaDe_(ubicacion) {
   var deposito = UBICACIONES[ubicacion] || '';
   return DriveApp.getFolderById(deposito ? CARPETAS[deposito] : CARPETA_PRINCIPAL);
 }
-function textoControl_(n) { return (Number(n) || 1) + '° control'; }
+function textoControl_(n, tipo) { return tipo === 'final' ? 'Control final' : (Number(n) || 1) + '° control'; }
 
 /* r: registro (control, archivo) · s: datos de la sesión que manda la app · regs: artículos */
 function escribirPlanilla_(r, s, regs, estado) {
   var deposito = UBICACIONES[s.ubicacion] || '';
-  var carpeta = carpetaDe_(s.ubicacion);
+  var esFinal = r.tipo === 'final';
+  var carpeta = esFinal ? carpetaCorrecciones_(s.ubicacion) : carpetaDe_(s.ubicacion);
   var personas = personasDe_(s);
-  var nombre = (estado === 'PARCIAL' ? 'EnCurso_' : '') + limpiar_(
-    s.ubicacion + '_' + s.sector + '_control-' + r.control + '_' + personas.join('-').slice(0, 60) + '_' + s.id);
+  var nombre = (estado === 'PARCIAL' ? 'EnCurso_' : '') + limpiar_(esFinal
+    ? 'Correccion_' + s.sector + '_' + personas.join('-').slice(0, 60)
+    : s.ubicacion + '_' + s.sector + '_control-' + r.control + '_' + personas.join('-').slice(0, 60) + '_' + s.id);
 
   // Un solo archivo por sesión: si ya existe se actualiza
   var ss = null;
   try { if (r.archivo) { var f = DriveApp.getFileById(r.archivo); if (!f.isTrashed()) ss = SpreadsheetApp.openById(r.archivo); } } catch (e) { ss = null; }
-  if (!ss) {
+  if (!ss && esFinal) {
+    var fc = buscarCorreccion_(r);
+    if (fc) ss = SpreadsheetApp.openById(fc.getId());
+  } else if (!ss) {
     var it = carpeta.searchFiles("title contains '" + s.id + "' and trashed = false and mimeType = 'application/vnd.google-apps.spreadsheet'");
     if (it.hasNext()) ss = SpreadsheetApp.openById(it.next().getId());
   }
@@ -362,7 +481,7 @@ function escribirPlanilla_(r, s, regs, estado) {
     ['Personas', personas.join(', ')],
     ['Ubicación', s.ubicacion || ''],
     ['Sector', s.sector || ''],
-    ['Control', textoControl_(r.control)],
+    ['Control', textoControl_(r.control, r.tipo)],
     ['Encargado', s.encargado || ''],
     ['Fecha de inicio', s.inicio || ''],
     ['Fecha de cierre', estado === 'PARCIAL' ? '' : (s.cierre || '')],
@@ -393,7 +512,8 @@ function escribirPlanilla_(r, s, regs, estado) {
   hoja.setColumnWidth(6, 180);
   SpreadsheetApp.flush();
 
-  return { archivoId: ss.getId(), url: ss.getUrl(), nombre: nombre, carpeta: deposito || 'Diciembre 2026' };
+  return { archivoId: ss.getId(), url: ss.getUrl(), nombre: nombre,
+           carpeta: esFinal ? (deposito || 'Diciembre 2026') + ' › Conciliacion › Correcciones' : (deposito || 'Diciembre 2026') };
 }
 
 // ---------- Fotos de los artículos ----------

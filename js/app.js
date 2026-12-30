@@ -3,7 +3,7 @@
   'use strict';
 
   /* ================= Estado ================= */
-  var CFG = { version: '1.6.3', api_url: '', PULSACION_LARGA_MS: 420, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
+  var CFG = { version: '1.7.0', api_url: '', PULSACION_LARGA_MS: 420, MAX_OBSERVACIONES: 250, MAX_SUGERENCIAS: 30 };
   var CLAVE = '';
   var DATOS = null;            // listas y catálogo
   var IMAGENES = { base: '', mapa: {} };   // fotos de los artículos (solo para reconocerlos)
@@ -452,7 +452,8 @@
     var del = ESTADO_SECTORES.filter(function (r) { return r.ubicacion === ubicacion && r.sector === sector; });
     return {
       enCurso: del.filter(function (r) { return r.estado === 'EN CURSO'; })[0] || null,
-      controles: del.filter(function (r) { return r.estado === 'FINALIZADA'; }).length
+      controles: del.filter(function (r) { return r.estado === 'FINALIZADA' && r.tipo !== 'final'; }).length,
+      final: del.filter(function (r) { return r.tipo === 'final' && r.estado === 'FINALIZADA'; })[0] || null
     };
   }
 
@@ -468,7 +469,9 @@
     }
     llenarSelect(sel, (u.sectores || []).map(function (s) {
       var e = estadoSector(u.nombre, s[0]);
-      var extra = e.enCurso ? ' — en curso' : (e.controles ? ' — controlado' + (e.controles > 1 ? ' ' + e.controles + ' veces' : '') : '');
+      var extra = e.enCurso ? (esFinal(e.enCurso) ? ' — control final en curso' : ' — en curso')
+        : e.final ? ' — control final hecho'
+        : (e.controles ? ' — controlado' + (e.controles > 1 ? ' ' + e.controles + ' veces' : '') : '');
       return { valor: s[0], texto: etiquetaSector(s[0], s[1]) + extra };
     }), previo);
     sel.disabled = !(u.sectores || []).length;
@@ -520,6 +523,10 @@
   });
 
   function textoControl(n) { return (n || 1) + '° control'; }
+  /* Control final: recuento de los artículos con diferencias de la conciliación (no lleva número) */
+  function esFinal(s) { return !!s && s.tipo === 'final'; }
+  function textoControlDe(s) { return esFinal(s) ? 'Control final' : textoControl(s.control); }
+  function sufijoControl(s) { return esFinal(s) ? ' · Control final' : ((s.control || 1) > 1 ? ' · ' + textoControl(s.control) : ''); }
   function lineasTexto(n) { n = n || 0; return n === 1 ? '1 línea' : n + ' líneas'; }
   function vecesTexto(n) { return n === 1 ? '1 vez' : n + ' veces'; }
 
@@ -531,6 +538,19 @@
     return abrirModal({
       titulo: 'Sector en curso',
       texto: 'El sector ' + sector + ' ya se está controlando' + quien + desde + '. No se puede empezar otro control hasta que ese se finalice. Se puede ver lo cargado, sin modificar nada.',
+      botones: botones
+    }).then(function (v) { if (v === 'ver') verRemoto(d.id, 'p1'); });
+  }
+  function avisoFinalExiste(sector, d) {
+    var quien = d && d.personas && d.personas.length ? ' por ' + d.personas.join(', ') : '';
+    var texto = d && d.estado === 'EN CURSO'
+      ? 'El control final del sector ' + sector + ' ya se está haciendo' + quien + (d.inicio ? ' desde el ' + d.inicio : '') + '.'
+      : 'El control final del sector ' + sector + ' ya se hizo' + quien + (d && d.cierre ? ' (finalizado el ' + d.cierre + ')' : '') + '.';
+    var botones = [{ texto: 'Aceptar', clase: 'btn-marino', valor: null }];
+    if (d && d.id) botones.unshift({ texto: 'Ver lo cargado', icono: 'ojo', valor: 'ver' });
+    return abrirModal({
+      titulo: 'Ya existe el control final',
+      texto: texto + ' No puede haber dos controles finales del mismo sector.',
       botones: botones
     }).then(function (v) { if (v === 'ver') verRemoto(d.id, 'p1'); });
   }
@@ -581,13 +601,53 @@
         if (e.codigo === 'en_curso') { traerEstado().then(actualizarSectores); return avisoEnCurso(s.sector, e.datos); }
         if (e.codigo === 'ya_controlado') {
           var n = e.datos.controles || 1;
-          return confirmar('Sector ya controlado',
-            'El sector ' + s.sector + ' (' + s.ubicacion + ') ya se controló ' + vecesTexto(n) + '. ¿Desea hacer el ' + textoControl(n + 1) + '?',
-            'Sí, hacer el ' + textoControl(n + 1), 'No').then(function (si) { if (si) return intentar(true); });
+          var conConc = !!e.datos.conciliacion;
+          var botones = [{ texto: 'Sí, hacer el ' + textoControl(n + 1), clase: 'btn-marino', valor: 'control' }];
+          if (conConc) botones.push({ texto: 'Control final', clase: 'btn-violeta', icono: 'bandera', valor: 'final' });
+          botones.push({ texto: 'No', valor: null });
+          return abrirModal({
+            titulo: 'Sector ya controlado',
+            texto: 'El sector ' + s.sector + ' (' + s.ubicacion + ') ya se controló ' + vecesTexto(n) + '. ¿Desea hacer el ' + textoControl(n + 1) + '?' +
+              (conConc ? ' Este sector ya tiene conciliación: también se puede hacer el control final.' : ''),
+            enFila: !conConc,
+            botones: conConc ? botones : [botones[1], botones[0]]
+          }).then(function (v) {
+            if (v === 'control') return intentar(true);
+            if (v === 'final') return elegirFinal(e.datos.final);
+          });
         }
         if (e.codigo === 'clave') { manejarErrorFondo(e); return; }
         if (e.codigo === 'red' || e.codigo === 'sin_url') return avisoSinConexion('empezar un sector');
         return aviso('No se pudo empezar el sector', API.mensaje(e));
+      });
+    }
+    function elegirFinal(fin) {
+      if (fin) return avisoFinalExiste(s.sector, fin);
+      return abrirModal({
+        titulo: 'Control final del sector ' + s.sector,
+        html: '<p class="aviso-final">' + ICONOS.svg('alerta') + '<span><b>Este es el control final</b>, para corregir definitivamente las diferencias que aparecieron después de revisar la conciliación del sector.</span></p>' +
+          '<p>La lista empieza con los artículos a recontar, en violeta. Hay que cargar la cantidad de cada uno (puede ser 0) para poder finalizar. También se pueden agregar artículos nuevos.</p>' +
+          '<p>Solo puede haber un control final por sector.</p>',
+        enFila: true,
+        botones: [{ texto: 'Cancelar', valor: false }, { texto: 'Aceptar', clase: 'btn-violeta', valor: true }]
+      }).then(function (si) { if (si) return intentarFinal(); });
+    }
+    function intentarFinal() {
+      modalEspera('Preparando el control final...', 'Leyendo la conciliación del sector.');
+      s.tipo = 'final'; s.control = 0;
+      return API.iniciar(CFG.api_url, CLAVE, datosSesionParaDrive(s), false, true).then(function (res) {
+        cerrarModal(null);
+        s.precarga = res.precarga || [];
+        s.drive = { estado: 'parcial', url: res.url || '', carpeta: res.carpeta || '', fecha: fechaHora() };
+        return DB.put('sesiones', s).then(function () { return DB.put('meta', s.id, 'sesionAbierta'); }).then(function () { abrirSesion(s); });
+      }).catch(function (e) {
+        cerrarModal(null);
+        delete s.tipo; s.control = 1;
+        if (e.codigo === 'final_existe') { traerEstado().then(actualizarSectores); return avisoFinalExiste(s.sector, e.datos); }
+        if (e.codigo === 'en_curso') { traerEstado().then(actualizarSectores); return avisoEnCurso(s.sector, e.datos); }
+        if (e.codigo === 'clave') { manejarErrorFondo(e); return; }
+        if (e.codigo === 'red' || e.codigo === 'sin_url') return avisoSinConexion('empezar el control final');
+        return aviso('No se pudo empezar el control final', API.mensaje(e));
       });
     }
     intentar(false);
@@ -664,7 +724,7 @@
           estado = '<span class="fin-estado pend">' + ICONOS.svg('alerta') + 'Pendiente de guardar en Drive</span>';
         }
         li.innerHTML =
-          '<div class="fin-cabeza"><div class="fin-titulo">' + esc(s.sector) + ' · ' + esc(s.ubicacion) + (s.control > 1 ? ' · ' + textoControl(s.control) : '') + '</div></div>' +
+          '<div class="fin-cabeza"><div class="fin-titulo">' + esc(s.sector) + ' · ' + esc(s.ubicacion) + sufijoControl(s) + '</div></div>' +
           '<div class="fin-dato">' + esc(personasDe(s).join(', ')) + ' · Encargado: ' + esc(s.encargado) + '</div>' +
           '<div class="fin-dato">' + lineasTexto(s.lineas) + ' · ' + (enCurso ? 'Inicio: ' + esc(s.inicio) : esc(s.cierre)) + '</div>' + estado +
           '<div class="fin-botones"></div>';
@@ -875,7 +935,7 @@
   /* ================= Solo lectura ================= */
   var VISTA = { id: null, origen: 'p1', local: false };
   function pintarVista(info, filas, pendientes) {
-    $('ver-titulo').textContent = info.sector + ' · ' + info.ubicacion + ((info.control || 1) > 1 ? ' · ' + textoControl(info.control) : '');
+    $('ver-titulo').textContent = info.sector + ' · ' + info.ubicacion + sufijoControl(info);
     $('ver-sub').textContent = (info.personas || []).join(', ') + (info.encargado ? ' · Enc.: ' + info.encargado : '');
     var estado = info.eliminado ? 'Eliminado por el administrador'
       : info.estado === 'EN CURSO' ? 'En curso'
@@ -914,7 +974,7 @@
       return DB.registrosDe(id).then(function (regs) {
         regs.sort(function (a, b) { return a.seq - b.seq; });
         mostrar('p-ver');
-        pintarVista({ sector: s.sector, ubicacion: s.ubicacion, control: s.control, personas: personasDe(s), encargado: s.encargado,
+        pintarVista({ sector: s.sector, ubicacion: s.ubicacion, control: s.control, tipo: s.tipo, personas: personasDe(s), encargado: s.encargado,
           estado: s.estado === 'abierta' ? 'EN CURSO' : 'FINALIZADA', cerradoAdmin: s.cerradoAdmin, eliminado: s.eliminadoAdmin,
           inicio: s.inicio, cierre: s.cierre }, regs, function (r) { return esPendiente(r, s); });
       });
@@ -994,7 +1054,7 @@
         ? '<span class="fin-estado curso">' + ICONOS.svg('lapiz') + 'En curso</span>'
         : '<span class="fin-estado ok">' + ICONOS.svg('nubeOk') + (x.cerradoAdmin ? 'Cerrado por el administrador' : 'Finalizado') + '</span>';
       li.innerHTML =
-        '<div class="fin-cabeza"><div class="fin-titulo">' + esc(x.sector) + ' · ' + esc(x.ubicacion) + ((x.control || 1) > 1 ? ' · ' + textoControl(x.control) : '') + '</div></div>' +
+        '<div class="fin-cabeza"><div class="fin-titulo">' + esc(x.sector) + ' · ' + esc(x.ubicacion) + sufijoControl(x) + '</div></div>' +
         '<div class="fin-dato">' + esc((x.personas || []).join(', ')) + (x.encargado ? ' · Encargado: ' + esc(x.encargado) : '') + '</div>' +
         '<div class="fin-dato">' + lineasTexto(x.filas) + ' · Inicio: ' + esc(x.inicio || '—') + (x.cierre ? ' · Cierre: ' + esc(x.cierre) : '') + '</div>' +
         '<div class="fin-dato">Último cambio: ' + esc(hace(x.actualizado)) + '</div>' + estado +
@@ -1060,7 +1120,8 @@
 
   function pintarBarra() {
     var s = SESION;
-    $('barra-sector').textContent = s.sector + ' · ' + s.ubicacion + (s.control > 1 ? ' · ' + textoControl(s.control) : '');
+    $('barra-sector').textContent = s.sector + ' · ' + s.ubicacion + sufijoControl(s);
+    document.body.classList.toggle('modo-final', esFinal(s));
     $('barra-personas').textContent = personasDe(s).join(', ') + ' · Enc.: ' + s.encargado;
   }
   function cambiarPersonas() {
@@ -1282,7 +1343,9 @@
     var ayuda = $('series-ayuda');
     if (n < 1) {
       cont.innerHTML = '';
-      ayuda.textContent = 'Ingresar la cantidad para cargar un número de serie por unidad.';
+      ayuda.textContent = SESION && esFinal(SESION) && fCant.value.trim() === '0'
+        ? 'Con cantidad 0 no se cargan números de serie.'
+        : 'Ingresar la cantidad para cargar un número de serie por unidad.';
       ayuda.hidden = false;
       return;
     }
@@ -1397,6 +1460,7 @@
   function salirEdicion() {
     form.editId = null;
     $('aviso-edicion').hidden = true;
+    $('aviso-edicion').classList.remove('corrigiendo');
     $('btn-guardar').textContent = 'Guardar artículo';
     $('btn-cancelar-ed').hidden = true;
   }
@@ -1422,12 +1486,13 @@
     var sku = form.sel;
     if (!cantTxt) return mostrarError('Falta la cantidad.', fCant);
     var cant = Number(cantTxt);
-    if (!/^\d+$/.test(cantTxt) || cant < 1) return mostrarError('La cantidad debe ser un número entero mayor o igual a 1.', fCant);
+    var minimo = esFinal(SESION) ? 0 : 1;   // en el control final se puede cargar 0 (el artículo no está)
+    if (!/^\d+$/.test(cantTxt) || cant < minimo) return mostrarError(minimo ? 'La cantidad debe ser un número entero mayor o igual a 1.' : 'La cantidad debe ser un número entero (0 o más).', fCant);
     var obs = fObs.value.trim().slice(0, CFG.MAX_OBSERVACIONES);
     var nombreCat = CATALOGO[sku].nombre;
 
-    /* --- Con número de serie: una fila por unidad, cantidad 1 --- */
-    if (chkSerie.checked) {
+    /* --- Con número de serie: una fila por unidad, cantidad 1 (con cantidad 0 no hay números de serie) --- */
+    if (chkSerie.checked && cant > 0) {
       if (cant > MAX_SERIES) return mostrarError('Con número de serie se pueden cargar hasta ' + MAX_SERIES + ' unidades por vez.', fCant);
       var cajas = Array.prototype.slice.call($('lista-series').querySelectorAll('input'));
       var series = cajas.map(function (c) { return c.value.trim(); });
@@ -1531,8 +1596,8 @@
 
   /* ---- Lista de registros ---- */
   function esPendiente(r, s) { return (r.v || 0) > ((s && s.versionSubida) || 0); }
-  function filaHtml(r, pendiente, conFoco) {
-    return '<li class="fila' + (pendiente ? ' sin-subir' : '') + '"' + (conFoco ? ' tabindex="0"' : '') + (r.id ? ' data-id="' + esc(r.id) + '"' : '') + ' data-sku="' + esc(r.sku) + '">' +
+  function filaHtml(r, pendiente, conFoco, corregida) {
+    return '<li class="fila' + (pendiente ? ' sin-subir' : '') + (corregida ? ' corregida' : '') + '"' + (conFoco ? ' tabindex="0"' : '') + (r.id ? ' data-id="' + esc(r.id) + '"' : '') + ' data-sku="' + esc(r.sku) + '">' +
       miniHtml(r.sku) + '<div class="fila-texto">' +
       '<div class="fila-nombre">' + esc(r.nombre) + '</div>' +
       '<div class="fila-datos"><span class="mono">' + esc(r.sku) + '</span>' +
@@ -1564,17 +1629,52 @@
       ampliarFoto(sku, CATALOGO[normSku(sku)] ? CATALOGO[normSku(sku)].nombre : '');
     });
   });
+  /* Control final: artículos de la conciliación que todavía no tienen cantidad cargada (en violeta, arriba de todo) */
+  function pendientesFinal() {
+    if (!esFinal(SESION)) return [];
+    var cargados = {};
+    REGISTROS.forEach(function (r) { cargados[normSku(r.sku)] = 1; });
+    return (SESION.precarga || []).filter(function (p) { return !cargados[normSku(p.sku)]; });
+  }
+  function filaCorregirHtml(p) {
+    return '<li class="fila fila-corregir" tabindex="0" data-corregir="' + esc(p.sku) + '" data-sku="' + esc(p.sku) + '">' +
+      miniHtml(p.sku) + '<div class="fila-texto">' +
+      '<div class="fila-nombre">' + esc(p.nombre) + '</div>' +
+      '<div class="fila-datos"><span class="mono">' + esc(p.sku) + '</span>' +
+      '<span class="fila-tag-corregir">A corregir · tocar para cargar</span>' +
+      (p.pista ? '<span class="fila-pista">' + esc(p.pista) + '</span>' : '') +
+      '</div></div></li>';
+  }
+  function pintarPendientesFinal(pend) {
+    var el = $('corr-pend');
+    var ayuda = document.querySelector('.ayuda-lista');
+    if (ayuda) ayuda.textContent = esFinal(SESION)
+      ? 'Tocar un artículo en violeta para cargar su cantidad. Mantener pulsada una fila ya cargada para editarla o borrarla. Las filas en color ámbar todavía no llegaron al Drive.'
+      : 'Mantener pulsada una fila para editar o borrar. Las filas en color ámbar todavía no llegaron al Drive.';
+    if (!esFinal(SESION)) { el.hidden = true; return; }
+    var total = (SESION.precarga || []).length;
+    el.hidden = false;
+    el.classList.toggle('listo', !pend.length);
+    if (!total) el.innerHTML = ICONOS.svg('check') + '<span>La conciliación de este sector no tiene artículos para recontar. Se pueden agregar artículos nuevos.</span>';
+    else if (pend.length) el.innerHTML = ICONOS.svg('alerta') + '<span><b>Faltan corregir ' + pend.length + ' de ' + total + (total === 1 ? ' artículo' : ' artículos') + '</b> (en violeta). Tocar cada uno y cargar la cantidad, aunque sea 0.</span>';
+    else el.innerHTML = ICONOS.svg('check') + '<span><b>Todos los artículos a corregir están cargados</b> (' + total + ' de ' + total + '). Ya se puede finalizar.</span>';
+  }
   function renderRegistros(resaltarId) {
     var ul = $('lista-registros');
+    var pend = pendientesFinal();
+    pintarPendientesFinal(pend);
     $('barra-cuenta').textContent = REGISTROS.length;
     $('lista-titulo').textContent = 'Artículos cargados (' + REGISTROS.length + ')';
-    if (!REGISTROS.length) {
+    if (!REGISTROS.length && !pend.length) {
       ul.innerHTML = '<li class="lista-vacia">Todavía no hay artículos cargados en este sector.</li>';
       return;
     }
     var orden = REGISTROS.slice().sort(function (a, b) { return b.seq - a.seq; });
     var scroll = ul.scrollTop;
-    ul.innerHTML = orden.map(function (r) { return filaHtml(r, esPendiente(r, SESION), true); }).join('');
+    var deConc = {};
+    if (esFinal(SESION)) (SESION.precarga || []).forEach(function (p) { deConc[normSku(p.sku)] = 1; });
+    ul.innerHTML = pend.map(filaCorregirHtml).join('') +
+      orden.map(function (r) { return filaHtml(r, esPendiente(r, SESION), true, deConc[normSku(r.sku)]); }).join('');
     ajustarAltoLista(ul);
     ul.scrollTop = scroll;
     if (resaltarId) {
@@ -1615,7 +1715,8 @@
         setTimeout(function () { delete ul.dataset.ignorarClick; }, 600);
         cancelar();
         vibrar(35);
-        menuRegistro(id);
+        if (li.hasAttribute('data-corregir')) corregirArticulo(li.getAttribute('data-corregir'));
+        else menuRegistro(id);
       }, CFG.PULSACION_LARGA_MS);
     });
     ul.addEventListener('pointermove', function (e) {
@@ -1626,9 +1727,34 @@
     ul.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     ul.addEventListener('keydown', function (e) {
       var li = e.target.closest('.fila');
-      if (li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); menuRegistro(li.getAttribute('data-id')); }
+      if (!li || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      if (li.hasAttribute('data-corregir')) corregirArticulo(li.getAttribute('data-corregir'));
+      else menuRegistro(li.getAttribute('data-id'));
+    });
+    // un toque sobre un artículo violeta (fuera de la foto) también lo carga
+    ul.addEventListener('click', function (e) {
+      var li = e.target.closest('.fila-corregir');
+      if (!li || ul.dataset.ignorarClick || (e.target.closest && e.target.closest('img.mini'))) return;
+      corregirArticulo(li.getAttribute('data-corregir'));
     });
   })();
+
+  /* Carga un artículo de la conciliación en el formulario para ingresar su cantidad */
+  function corregirArticulo(sku) {
+    var k = normSku(sku);
+    var p = (SESION && SESION.precarga || []).filter(function (x) { return normSku(x.sku) === k; })[0];
+    if (!p) return;
+    limpiarForm();
+    if (!CATALOGO[k]) CATALOGO[k] = { sku: k, nombre: p.nombre, marca: '', ident: false };   // no está en "Datos"
+    elegirArticulo(k);
+    var av = $('aviso-edicion');
+    av.textContent = 'Corrigiendo artículo de la conciliación' + (p.pista ? ' · ' + p.pista : '');
+    av.classList.add('corrigiendo');
+    av.hidden = false;
+    $('btn-cancelar-ed').hidden = false;
+    $('form-art').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
 
   function resumenHtml(r) {
     return '<div class="resumen"><b>' + esc(r.nombre) + '</b>' +
@@ -1697,6 +1823,8 @@
       alCambiarSerie();
     }
     ajustarCasillaSerie();
+    $('aviso-edicion').textContent = 'Editando registro';
+    $('aviso-edicion').classList.remove('corrigiendo');
     $('aviso-edicion').hidden = false;
     $('btn-guardar').textContent = 'Guardar cambios';
     $('btn-cancelar-ed').hidden = false;
@@ -1713,7 +1841,7 @@
       [{ v: 'Personas', negrita: true }, personasDe(s).join(', ')],
       [{ v: 'Ubicación', negrita: true }, s.ubicacion],
       [{ v: 'Sector', negrita: true }, s.sector],
-      [{ v: 'Control', negrita: true }, textoControl(s.control)],
+      [{ v: 'Control', negrita: true }, textoControlDe(s)],
       [{ v: 'Encargado', negrita: true }, s.encargado],
       [{ v: 'Fecha de inicio', negrita: true }, s.inicio],
       [{ v: 'Fecha de cierre', negrita: true }, estado === 'PARCIAL' ? '' : s.cierre],
@@ -1726,7 +1854,8 @@
     return filas;
   }
   function nombreBase(s) {
-    return limpiarNombreArchivo('inventario_' + s.ubicacion + '_' + s.sector + '_control-' + (s.control || 1) + '_' + personasDe(s).join('-').slice(0, 60) + '_' + s.id);
+    if (esFinal(s)) return limpiarNombreArchivo('Correccion_' + s.sector + '_' + personasDe(s).join('-').slice(0, 60));
+    return limpiarNombreArchivo(s.ubicacion + '_' + s.sector + '_control-' + (s.control || 1) + '_' + personasDe(s).join('-').slice(0, 60) + '_' + s.id);
   }
 
   function descargarExcel(sesionId) {
@@ -1735,7 +1864,7 @@
         regs.sort(function (a, b) { return a.seq - b.seq; });
         var estado = s.estado === 'finalizada' ? 'FINALIZADA' : 'PARCIAL';
         var blob = XLSX_MINI.libro('Inventario', filasPlanilla(s, regs, estado), { fijarFilas: 11, anchos: [16, 48, 11, 36, 28, 22] });
-        var nombre = (estado === 'PARCIAL' ? 'PARCIAL_' : '') + nombreBase(s) + '.xlsx';
+        var nombre = (estado === 'PARCIAL' ? 'EnCurso_' : '') + nombreBase(s) + '.xlsx';
         var url = URL.createObjectURL(blob);
         var a = document.createElement('a');
         a.href = url; a.download = nombre; a.rel = 'noopener';
@@ -1748,7 +1877,9 @@
 
   /* ================= Drive ================= */
   function datosSesionParaDrive(s) {
-    return { id: s.id, personas: personasDe(s), persona: personasDe(s).join(', '), ubicacion: s.ubicacion, sector: s.sector, encargado: s.encargado, inicio: s.inicio, cierre: s.cierre, control: s.control || 1 };
+    var d = { id: s.id, personas: personasDe(s), persona: personasDe(s).join(', '), ubicacion: s.ubicacion, sector: s.sector, encargado: s.encargado, inicio: s.inicio, cierre: s.cierre, control: esFinal(s) ? 0 : (s.control || 1) };
+    if (esFinal(s)) d.tipo = 'final';
+    return d;
   }
   function subir(sesionId, estado) {
     return DB.get('sesiones', sesionId).then(function (s) {
@@ -1860,6 +1991,12 @@
   }
 
   function finalizar() {
+    var faltan = pendientesFinal().length;
+    if (faltan) {
+      aviso('Faltan artículos por corregir', 'Todavía ' + (faltan === 1 ? 'falta corregir 1 artículo' : 'faltan corregir ' + faltan + ' artículos') +
+        ' (los que están en violeta). Hay que cargar la cantidad de cada uno, aunque sea 0, antes de finalizar el control final.');
+      return;
+    }
     if (!REGISTROS.length) { aviso('No se puede finalizar', 'No se puede finalizar un sector sin artículos cargados.'); return; }
     confirmar('Finalizar inventario del sector ' + SESION.sector,
       'Se guardará el inventario en el Drive y ya no se podrá cargar más en esta sesión.', 'Finalizar', 'Cancelar')

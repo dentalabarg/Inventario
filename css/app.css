@@ -49,6 +49,10 @@ html[data-theme="light"] {
   --ok-suave: rgba(15, 123, 79, .10);
   --alerta: #8A5300;
   --alerta-suave: rgba(245, 165, 36, .16);
+  --violeta: #6A3FB5;
+  --violeta-texto: #FFFFFF;
+  --violeta-suave: rgba(106, 63, 181, .12);
+  --violeta-tinta: #4E2A8E;
   --linea: rgba(16, 28, 44, .08);
   --velo: rgba(10, 18, 30, .55);
   --sombra-sm: 0 1px 3px rgba(16, 36, 54, .08);
@@ -83,6 +87,10 @@ html[data-theme="dark"] {
   --ok-suave: rgba(74, 222, 155, .12);
   --alerta: #F5C26B;
   --alerta-suave: rgba(245, 165, 36, .14);
+  --violeta: #A784F0;
+  --violeta-texto: #160B2E;
+  --violeta-suave: rgba(167, 132, 240, .16);
+  --violeta-tinta: #CDB8FF;
   --linea: rgba(233, 238, 244, .10);
   --velo: rgba(0, 0, 0, .66);
   --sombra-sm: 0 1px 3px rgba(0, 0, 0, .35);
@@ -561,3 +569,20 @@ img.mini { cursor: zoom-in; -webkit-user-drag: none; }
 @media (min-width: 700px) {
   .lista-registros { max-height: calc(7.5 * 74px); }
 }
+
+/* ================= Control final (recuento de las diferencias de la conciliación) ================= */
+.btn-violeta { background: var(--violeta); color: var(--violeta-texto); }
+.aviso-final { display: flex; gap: 10px; align-items: flex-start; background: var(--violeta-suave); color: var(--violeta-tinta);
+  border-radius: 10px; padding: 10px 12px; text-align: left; }
+.aviso-final svg { flex: none; width: 22px; height: 22px; margin-top: 1px; }
+.corr-pend { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 10px; padding: 10px 12px; border-radius: 10px;
+  background: var(--violeta-suave); color: var(--violeta-tinta); box-shadow: inset 0 0 0 1.5px var(--violeta); font-size: 14px; line-height: 1.35; }
+.corr-pend svg { flex: none; width: 20px; height: 20px; margin-top: 1px; }
+.corr-pend.listo { background: var(--ok-suave); color: var(--ok); box-shadow: inset 0 0 0 1.5px var(--ok); }
+.fila.fila-corregir { background: var(--violeta-suave); box-shadow: inset 5px 0 0 var(--violeta), inset 0 0 0 1.5px var(--violeta); cursor: pointer; }
+.fila-tag-corregir { font-size: 12px; font-weight: 700; color: var(--violeta-tinta); }
+.fila-pista { width: 100%; font-size: 12px; color: var(--violeta-tinta); }
+.fila.corregida { box-shadow: inset 4px 0 0 var(--violeta), inset 0 0 0 1px var(--linea); }
+.fila.corregida.sin-subir { box-shadow: inset 4px 0 0 var(--naranja), inset 0 0 0 1px var(--linea); }
+.aviso-edicion.corrigiendo { background: var(--violeta-suave); color: var(--violeta-tinta); }
+body.modo-final .barra-sup { box-shadow: inset 0 -3px 0 var(--violeta); }

@@ -129,6 +129,21 @@ Hoja **Inventario**, con posiciones fijas para poder consolidar con un script:
 
 Nombre del archivo: `<Ubicación>_<Sector>_control-<N>_<Personas>_<ID>` (sin tildes ni espacios). Mientras el sector está en curso lleva el prefijo `EnCurso_`.
 
+## Control final (correcciones de la conciliación)
+
+Cuando un sector ya fue controlado y existe su archivo `Conc. <sector>` en `<depósito> > Conciliacion`, el aviso
+"Sector ya controlado" muestra un tercer botón, **Control final** (violeta).
+
+- Solo puede haber un control final por sector (en curso o finalizado). Si se elimina, se puede volver a crear.
+- No cuenta como control numerado: el próximo control común sigue con su número.
+- La lista empieza con los artículos a recontar de la conciliación, en violeta y en el mismo orden (A a Z):
+  diferencia de cantidad o "Recontar", "Revisar serie" y los que figuran solo en un conteo parcial. Si la nota dice
+  "Posible código cambiado con…", se muestra el código cruzado (sin cantidades).
+- Los artículos en violeta no tienen cantidad y no van a la planilla hasta que se les carga una (se permite 0).
+  Se pueden agregar artículos nuevos. No se puede finalizar mientras quede alguno en violeta.
+- La planilla tiene el mismo formato que las demás ("Control: Control final") y se guarda en
+  `<depósito> > Conciliacion > Correcciones` como `EnCurso_Correccion_<sector>_<personas>` (sin `EnCurso_` al finalizar).
+
 ## Archivos
 
 | Archivo | Qué es |
