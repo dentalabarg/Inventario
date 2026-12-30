@@ -1,7 +1,7 @@
 {
-  "version": "1.6.2",
+  "version": "1.6.3",
   "api_url": "https://script.google.com/macros/s/AKfycby6c2Aqfq_SRqyLldCjHLPDf_rOO3j9dM2xYiliKmHySzhtAdtpLfEla0NwWsJVgiTc/exec",
-  "PULSACION_LARGA_MS": 700,
+  "PULSACION_LARGA_MS": 420,
   "MAX_OBSERVACIONES": 250,
   "MAX_SUGERENCIAS": 30
 }

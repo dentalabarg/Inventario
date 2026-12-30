@@ -1,6 +1,6 @@
 /* Service worker: guarda la app para abrirla sin conexión.
    Al cambiar cualquier archivo de la app, subir VERSION (y "version" en config.json). */
-var VERSION = 'inventario-v1.6.2';
+var VERSION = 'inventario-v1.6.3';
 var APP = [
   './',
   './index.html',
